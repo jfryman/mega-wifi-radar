@@ -127,7 +127,8 @@ disappears. A cartridge switched on later never sees it.
 
 The broker settings (`MQTT_BROKER_HOST`, `MQTT_USERNAME`, `MQTT_PASSWORD`...) are shared with flyovers
 ([flyover.md](flyover.md#configure-the-relay)); both topics share one connection. The user needs read access to
-`radar/notice`.
+`radar/notice`: if the broker refuses it, the relay logs `broker refused the subscription to "radar/notice"` and
+carries on with `atc/status`.
 
 **Counters:** `GET /v1/stats` on the relay returns `{"notices": {"accepted": ..., "delivered": ...,
 "dropped_stale": ..., "dropped_no_cart": ..., "dropped_invalid": ..., "dropped_retained": ..., "deduped": ...,

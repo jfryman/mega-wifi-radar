@@ -183,11 +183,17 @@ func mqttServe(conn net.Conn, cfg mqttConfig, handle func(mqttMessage)) (connect
 			if len(body) < 2+len(topics) {
 				return true, fmt.Errorf("short SUBACK")
 			}
+			refused := 0
 			for i, t := range topics {
-				if body[2+i] == 0x80 {
-					return true, fmt.Errorf("broker refused the subscription to %q", t)
+				if body[2+i] == 0x80 { // an ACL without this topic: the others still work
+					refused++
+					log.Printf("mqtt: %s: broker refused the subscription to %q (check the user's ACL)", cfg.addr(), t)
+					continue
 				}
 				log.Printf("mqtt: %s: subscribed to %q (QoS %d)", cfg.addr(), t, body[2+i])
+			}
+			if refused == len(topics) {
+				return true, fmt.Errorf("broker refused every subscription (%q)", topics)
 			}
 		case mqttPublish:
 			m, id, err := mqttParsePublish(typ, body)

@@ -189,7 +189,7 @@ curl -s 'http://localhost:8080/v1/notice?after=0&v=9' | xxd
 | `mqtt: off (no MQTT_BROKER_HOST): no flyover notices` | The variable didn't reach the relay (with Docker: `-e` or `--env-file`) |
 | `mqtt: ...: connection refused; retrying in 5s` | Nothing listens at that host and port, or a firewall blocks it. The relay keeps retrying (5, 10, 30, 60 s) |
 | `broker refused the connection: bad user name or password` / `not authorised` | Check `MQTT_USERNAME` and `MQTT_PASSWORD`, and the broker's ACLs for the topic |
-| `broker refused the subscription to "..."` | The user may not read that topic |
+| `broker refused the subscription to "..."` | The user may not read that topic. The other topic keeps working; if every subscription is refused the relay reconnects with back-off |
 | Subscribed, but no `notice` lines | Wrong topic, or the messages have no `entering_flights` (try `mosquitto_sub -t '#' -v` to see what's published) |
 | `notice: SWA1234 reported 3m10s ago: dropped` | The flight's `timestamp` is older than 90 s: a clock or time-zone problem on the publisher, or a backlog |
 | `mqtt: atc/status: atc-mqtt reports: ...` | The message carried an `error` field and was skipped |

@@ -366,9 +366,10 @@ func TestTopicMatch(t *testing.T) {
 	}
 }
 
-// Two topics in one SUBSCRIBE, each acknowledged; a refused one is an error naming it.
+// Two topics in one SUBSCRIBE, each acknowledged. One refused (an ACL without radar/notice) leaves the other
+// working; both refused ends the session.
 func TestMQTTTwoTopics(t *testing.T) {
-	for _, refuse := range []bool{false, true} {
+	for _, refuse := range []int{0, 1, 2} {
 		cli, brk := net.Pipe()
 		cfg := mqttConfig{host: "broker", port: 1883, topic: "atc/status", noticeTopic: "radar/notice", clientID: "c", keepalive: 30 * time.Second}
 		got := make(chan mqttMessage, 1)
@@ -386,23 +387,24 @@ func TestMQTTTwoTopics(t *testing.T) {
 		if err != nil || typ != mqttSubscribe || !bytes.Equal(body, want) {
 			t.Fatalf("SUBSCRIBE %#x %x %v", typ, body, err)
 		}
-		code := byte(1)
-		if refuse {
-			code = 0x80
-		}
-		brk.Write([]byte{mqttSuback, 4, 0, 1, 1, code})
-		if refuse {
-			if err := <-done; err == nil || !strings.Contains(err.Error(), "radar/notice") {
-				t.Fatalf("refused: %v", err)
+		codes := [][]byte{{1, 1}, {1, 0x80}, {0x80, 0x80}}[refuse]
+		brk.Write([]byte{mqttSuback, 4, 0, 1, codes[0], codes[1]})
+		if refuse == 2 {
+			if err := <-done; err == nil || !strings.Contains(err.Error(), "every subscription") {
+				t.Fatalf("both refused: %v", err)
 			}
 			brk.Close()
 			continue
 		}
-		pub := binary.BigEndian.AppendUint16(mqttString(nil, "radar/notice"), 7)
+		topic := "radar/notice"
+		if refuse == 1 {
+			topic = "atc/status" // radar/notice refused: flyovers still come in
+		}
+		pub := binary.BigEndian.AppendUint16(mqttString(nil, topic), 7)
 		brk.Write(mqttPacket(mqttPublish|0x02, append(pub, `{"v":1}`...)))
 		mqttRead(r) // PUBACK
-		if m := <-got; m.topic != "radar/notice" || m.retained {
-			t.Fatalf("message %+v", m)
+		if m := <-got; m.topic != topic || m.retained {
+			t.Fatalf("refuse %d: message %+v", refuse, m)
 		}
 		brk.Close()
 		<-done

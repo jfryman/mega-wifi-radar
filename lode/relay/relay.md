@@ -105,7 +105,8 @@ empty variables count as unset. For containers and the planned cluster deploymen
 ## MQTT: notices (`mqtt.go`, `notice.go`, `radarnotice.go`)
 **Since 0.7.0** one session subscribes to `-mqtt-topic` (`atc/status`, unless `-atc-notices=false` /
 `RELAY_ATC_NOTICES=false`) and `-notice-topic` (`radar/notice`, `RADAR_NOTICE_TOPIC`, `off` = none) in one SUBSCRIBE;
-`mqttRouter` sends each PUBLISH to its handler by `topicMatch` (+/# wildcards). Every notice, whatever its source,
+`mqttRouter` sends each PUBLISH to its handler by `topicMatch` (+/# wildcards). A SUBACK refusing one topic (an ACL
+without it) is logged and the session carries on with the other; only all refused ends it. Every notice, whatever its source,
 goes through `notices.offer` (the gate: stale → no cart → dedupe → rate/pending), and `waiting()` (every frame and
 track request) records the cart poll (`polled`) and promotes a pending notice. Flags: `-notice-cart-live` (10 s,
 `RELAY_NOTICE_CART_LIVE`), `-notice-min-gap` (5 s, `RELAY_NOTICE_MIN_GAP`). `GET /v1/stats` serves the counters.
