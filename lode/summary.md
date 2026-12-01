@@ -27,7 +27,8 @@ logbook** the relay keeps all day in SQLite, shown as the panel's LOGBOOK tab ([
 [relay/logbook.md](relay/logbook.md)),
 and a setup screen (Wi-Fi, home airport, weather, map, sound, relay, controls, reset,
 saved to ESP32 flash). The cart finds the relay itself over mDNS
-(AUTO; [net/discovery.md](net/discovery.md)). The data path is a relay (option A) serving the compact frame
+(AUTO; [net/discovery.md](net/discovery.md)). A **web client** (`web/`, WebGL) shows the same screens from the same relay in a browser or on a kiosk,
+deployed in the ox cluster ([web/web-client.md](web/web-client.md)). The data path is a relay (option A) serving the compact frame
 ([architecture/frame-format.md](architecture/frame-format.md)). The relay is part of the product: relay vX serves cart vX,
 held together by `src/arframe.h`, its contract test and lock, and a runtime version check
 ([architecture/contract.md](architecture/contract.md)); see [plans/roadmap.md](plans/roadmap.md).

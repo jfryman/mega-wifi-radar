@@ -33,6 +33,8 @@ Pick any aircraft to ride along in a **cockpit view** over the real terrain bene
   cartridge is on: nothing stale piles up.
 - **Ambient mode:** left alone, it tours flights by itself (details, a cockpit ride, back to the radar), for a
   cartridge that lives on a TV.
+- **In a browser too:** `web/` is the same radar, panel, details, notices and cockpit view rebuilt for WebGL, from
+  the same relay; it runs on a desktop or a Raspberry Pi kiosk ([lode/web/web-client.md](lode/web/web-client.md)).
 - **Boot sequence:** a 787 departure in which every radio call is a real boot step, with engine and radio
   sound. Settings (airport, Wi-Fi, theme, zoom, sort...) are kept on the cartridge.
 

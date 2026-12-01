@@ -35,6 +35,8 @@
   - [ambient.md](ui/ambient.md) - ambient mode: idle tours (details → cockpit ride → radar), picking, swallowed exit press, AMBIENT setting
   - [video-maps.md](ui/video-maps.md) - video map: runways + home centrelines from /v1/map in scope pixels, fixed pixels the sweep skips, C_MAP (PAL0 11), MAP setting, RAM
   - [weather.md](ui/weather.md) - weather overlay: IEM NEXRAD via /v1/wx, palette → dBZ, cell sampling, plane A low priority under the scope, w= + AR_H_WX, WEATHER/Z
+- web/
+  - [web-client.md](web/web-client.md) - browser client (web/): Go server + relay proxy, one home, contract tests, screens, WebGL radar + cockpit, quality governor, URL params, kiosk, image + deploy
 - print/
   - [print-assets.md](print/print-assets.md) - label, clamshell cover, manual: Typst pipeline, sizes, key art, booklet, shots; README images
   - [manual.md](print/manual.md) - manual structure, page budget, building blocks, adding a feature section
