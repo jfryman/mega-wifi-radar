@@ -367,6 +367,10 @@ func main() {
 	if strings.EqualFold(mq.noticeTopic, "off") { // an empty environment variable can't turn it off
 		mq.noticeTopic = ""
 	}
+	if mq.bao = baoFromEnv(os.Getenv); mq.bao != nil {
+		mq.user = mq.bao.user
+		log.Printf("mqtt: password = OpenBao identity token (role %s, %s), fetched per session", mq.bao.role, mq.bao.addr)
+	}
 	if mq.host != "" && len(mq.topics()) > 0 {
 		log.Printf("mqtt: %s, topics %q (atc-mqtt %q, radar notices %q), user %q, client %s", mq.addr(), mq.topics(),
 			mq.topic, mq.noticeTopic, mq.user, mq.clientID)
