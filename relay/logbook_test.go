@@ -58,6 +58,8 @@ func TestHomeZone(t *testing.T) {
 
 func TestLogbookReplay(t *testing.T) {
 	ns := newNotices(nil, time.Minute)
+	ns.live, ns.minGap = 24*time.Hour, 0 // a cart on all along, no rate limit: one notice per rare aircraft
+	ns.polled()
 	lb := testLogbook(t, ns)
 	ups := loadSnapshots(t)
 	now := time.UnixMilli(int64(ups[0].Now))

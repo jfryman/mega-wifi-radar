@@ -25,10 +25,14 @@ void radar_panel(u16 row, const char *text);    /* set a side-panel row (PAL0) *
 void radar_panel_pal(u16 row, const char *text, u16 pal);   /* ... in a text palette; no-op if unchanged */
 void radar_popup_row(u16 row, const char *text, u16 pal);  /* pop-up row, padded to POPUP_COLS */
 void radar_popup(bool on);      /* show / hide the pop-up (shows once its rows are written) */
-/* The flyover notice box (lode/ui/notices.md): grows open over the scope's centre and shows text (3 lines of
- * AR_NOTICE_COLS, then a hint line, with a palette each); called again while open, it just rewrites the text.
+/* The notice box (lode/ui/notices.md): grows open over the scope's centre and shows text (3 lines of
+ * AR_NOTICE_COLS, then a hint line, with a palette each) in a border of palette frame; called again while open,
+ * it just rewrites the text. Bytes RADAR_ICON_INFO..RADAR_ICON_ALERT in the text draw the kind icons.
  * close() shrinks it shut (now: without the animation's pauses, e.g. under the pop-up). */
-void radar_box_open(const char *text, const u8 pal[4]);
+#define RADAR_ICON_INFO     1
+#define RADAR_ICON_BELL     2
+#define RADAR_ICON_ALERT    3
+void radar_box_open(const char *text, const u8 pal[4], u8 frame);
 void radar_box_pal(u16 row, u16 pal);   /* recolour one text row (the headline's blink) */
 void radar_box_close(bool now);
 bool radar_box_up(void);                /* drawn at all (opening, open or closing) */

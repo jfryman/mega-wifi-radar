@@ -4,6 +4,7 @@
  * loads the patch with interrupts off; chime_tick() only keys notes on and off, so it's safe in the V-Int. */
 #include "chime.h"
 #include "settings.h"
+#include "arframe.h"
 
 #define CHANNELS    4               /* notes rotate over FM channels 1-4, so they ring over each other */
 #define RING_OUT    90              /* frames after the last key-off before the chime counts as done */
@@ -43,6 +44,20 @@ static const struct tune nashville = { &guitar, 8, {
     { 60, 60, 16 },
 } };
 
+/* Doorbell: the bell, ding-dong, E5 then C5 left to ring. */
+static const struct tune doorbell = { &bell, 2, {
+    { 0, 30, 16 }, { 24, 75, 12 },
+} };
+
+/* Soft: one quiet bell note (G5), for info notices that ask for a sound. */
+static const struct fm_patch softbell = { 0x04, {
+    { 0x07, 40, 0x1F, 8, 4, 0x36 },
+    { 0x02, 30, 0x1F, 4, 2, 0x25 },
+    { 0x01, 50, 0x1F, 6, 3, 0x26 },
+    { 0x01, 32, 0x1F, 3, 1, 0x25 },
+} };
+static const struct tune soft = { &softbell, 1, { { 0, 40, 19 } } };
+
 /* Alert: algorithm 7 with only OP1 sounding, some feedback for an edge: a plain electronic tone. */
 static const struct fm_patch beep = { 0x27, {
     { 0x01, 8, 0x1F, 0, 0, 0x0F },
@@ -81,6 +96,17 @@ static void key(u16 i, bool on)
 
 void chime_play(void) { play(memcmp(settings.icao, "KBNA", 4) ? &generic : &nashville); }
 void chime_alert(void) { play(&alert); }
+
+void chime_notice(u8 chime)
+{
+    switch (chime) {
+    case AR_NC_FLYOVER:  chime_play(); break;
+    case AR_NC_DOORBELL: play(&doorbell); break;
+    case AR_NC_SOFT:     play(&soft); break;
+    case AR_NC_ALERT:    play(&alert); break;
+    default:             break;     /* AR_NC_NONE, or newer than this cart */
+    }
+}
 
 static void play(const struct tune *t)
 {

@@ -1,6 +1,31 @@
-## 0.6.2 (Unreleased)
+## 0.7.0 (Unreleased)
+
+BACKWARDS INCOMPATIBILITIES:
+
+  * **relay:** the contract is now version 9 (a notice carries its kind and chime). A 0.7.0 cartridge needs the
+    0.7.0 relay (and the other way round); a mismatch is reported at boot or as `RELAY VER?`, as before.
+  * **relay:** notices are live only. A flyover (or rare-aircraft) notice that arrives while no cartridge has
+    polled the relay in the last 10 s is dropped instead of waiting 30 s for one; nothing is replayed when a
+    cartridge comes on. At most one notice every 5 s gets through (a newer one replaces one waiting its turn).
+
+FEATURES:
+
+  * **relay:** notices from anything. The relay also reads the `radar/notice` MQTT topic: one JSON message (v1,
+    `docs/notices.md`) pops a doorbell, an info line, an alert, or an aircraft drawn like a flyover on the
+    cartridge, with a title, two lines, a chime and a time on screen. The relay checks and cleans every field,
+    drops a message older than its `ttl_seconds`, a retained one, or a repeat of its `dedupe_key`, and counts
+    what it did at `GET /v1/stats`. `RADAR_NOTICE_TOPIC` names the topic (`off` turns it off) and
+    `RELAY_ATC_NOTICES=false` stops reading atc-mqtt's `atc/status` once flyovers come through the new topic.
+  * **radar:** each kind of notice has its own look and sound: flyovers as before; a doorbell with a bell icon, a
+    green title and a ding-dong; information with an "i", in white, quietly; alerts with a "!", a red border and a
+    red title blinking the whole time, with the hi-lo alert tone. The cockpit view says `DOORBELL!`, `NOTICE` or
+    `ALERT!` instead of `OVERHEAD!`.
+  * **relay:** `scripts/radar-notice` publishes one notice from the command line (`-k doorbell "Ding dong!"
+    "Front door"`), for testing and for scripts; `docs/notices.md` shows a Home Assistant doorbell automation.
 
 IMPROVEMENTS:
+
+  * **radar:** the emergency-squawk alert uses the alert look: a "!" before the squawk and a red border.
 
   * **relay:** every release now carries its own relay: its notes give the `docker run` command for that
     release's image, plus a `compose.yaml` and single-file relay binaries for Linux (amd64, arm64) and macOS

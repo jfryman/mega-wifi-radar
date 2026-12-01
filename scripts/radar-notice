@@ -1,0 +1,71 @@
+#!/bin/sh
+# Publish one radar/notice (JSON v1, docs/notices.md) to an MQTT broker: the cart shows it if it's on.
+#   scripts/radar-notice [options] TITLE [LINE [LINE]]
+#   scripts/radar-notice -k doorbell "Ding dong!" "Front door"
+#   scripts/radar-notice -k alert -s 30 "Smoke alarm" "Kitchen"
+#   scripts/radar-notice --print -k info "Laundry done"        # just print the JSON
+# Options:
+#   -k KIND      aircraft | doorbell | info | alert (default info; unknown kinds show as info)
+#   -c CHIME     flyover | doorbell | soft | alert | none (default: the kind's own)
+#   -s SECONDS   how long the box stays up (3-60; default: the kind's own)
+#   --ttl SECS   drop it if no cart shows it within this (default 30)
+#   --key KEY    dedupe_key: a second notice with the same key within its ttl is dropped
+#   --print      print the JSON instead of publishing
+# Broker: MQTT_BROKER_HOST (default localhost), MQTT_BROKER_PORT (1883), MQTT_USERNAME, MQTT_PASSWORD,
+# RADAR_NOTICE_TOPIC (radar/notice). Uses mosquitto_pub if installed, else the dev broker's container
+# (scripts/mqtt start) for a localhost broker, else the eclipse-mosquitto image on the host network (Linux).
+# Never publishes retained: the relay drops retained notices.
+set -eu
+
+KIND=info CHIME= SECS= TTL=30 KEY= PRINT=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -k) KIND=$2; shift 2 ;;
+        -c) CHIME=$2; shift 2 ;;
+        -s) SECS=$2; shift 2 ;;
+        --ttl) TTL=$2; shift 2 ;;
+        --key) KEY=$2; shift 2 ;;
+        --print) PRINT=1; shift ;;
+        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --) shift; break ;;
+        -*) echo "radar-notice: unknown option $1" >&2; exit 2 ;;
+        *) break ;;
+    esac
+done
+[ $# -ge 1 ] || { echo "usage: scripts/radar-notice [options] TITLE [LINE [LINE]] (-h for help)" >&2; exit 2; }
+
+# A JSON string: backslashes and quotes escaped, control characters dropped (the relay cleans the rest).
+str() { printf '"%s"' "$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+num() { case "$1" in ''|*[!0-9]*) echo "radar-notice: $2 must be a whole number" >&2; exit 2 ;; esac; }
+
+TITLE=$1; shift
+LINES=
+for l in "$@"; do LINES="$LINES${LINES:+,}$(str "$l")"; done
+num "$TTL" --ttl
+JSON="{\"v\":1,\"kind\":$(str "$KIND"),\"title\":$(str "$TITLE"),\"lines\":[$LINES]"
+[ -n "$CHIME" ] && JSON="$JSON,\"chime\":$(str "$CHIME")"
+[ -n "$SECS" ] && { num "$SECS" -s; JSON="$JSON,\"seconds\":$SECS"; }
+[ -n "$KEY" ] && JSON="$JSON,\"dedupe_key\":$(str "$KEY")"
+JSON="$JSON,\"ts\":$(date +%s),\"ttl_seconds\":$TTL}"
+
+[ -n "$PRINT" ] && { printf '%s\n' "$JSON"; exit 0; }
+
+HOST=${MQTT_BROKER_HOST:-localhost}
+PORT=${MQTT_BROKER_PORT:-1883}
+TOPIC=${RADAR_NOTICE_TOPIC:-radar/notice}
+set -- -h "$HOST" -p "$PORT" -q 1 -t "$TOPIC" -m "$JSON"
+[ -n "${MQTT_USERNAME:-}" ] && set -- "$@" -u "$MQTT_USERNAME"
+[ -n "${MQTT_PASSWORD:-}" ] && set -- "$@" -P "$MQTT_PASSWORD"
+CTR=${CTR:-$(command -v podman || command -v docker || true)}
+if command -v mosquitto_pub >/dev/null 2>&1; then
+    mosquitto_pub "$@"
+elif [ -n "$CTR" ] && { [ "$HOST" = localhost ] || [ "$HOST" = 127.0.0.1 ]; } \
+        && "$CTR" container inspect -f '{{.State.Running}}' mwradar-mqtt 2>/dev/null | grep -q true; then
+    shift 4     # the dev broker (scripts/mqtt start): publish from inside its container
+    "$CTR" exec mwradar-mqtt mosquitto_pub -h localhost -p 1883 "$@"
+elif [ -n "$CTR" ]; then
+    "$CTR" run --rm --network host "${MQTT_IMAGE:-docker.io/library/eclipse-mosquitto:2}" mosquitto_pub "$@"
+else
+    echo "radar-notice: need mosquitto_pub, podman or docker" >&2; exit 1
+fi
+echo "radar-notice: published to $TOPIC on $HOST:$PORT: $JSON"

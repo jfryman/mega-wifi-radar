@@ -1,6 +1,7 @@
-/* Flyover notices (lode/ui/notices.md). One notice at a time: a newer one replaces it. In the radar it waits
- * (up to WAIT_SECS) while the detail pop-up is open, then shows in the box over the scope's centre for its secs;
- * the detail pop-up opening ends it. Cockpit mode takes it from notice_current(). */
+/* Notices (lode/ui/notices.md): flyovers and anything else the relay passes on (doorbell, info, alert). One
+ * notice at a time: a newer one replaces it. In the radar it waits (up to WAIT_SECS) while the detail pop-up is
+ * open, then shows in the box over the scope's centre for its secs, styled by its kind; the detail pop-up opening
+ * ends it. Cockpit mode takes it from notice_current(). */
 #include "notice.h"
 #include "chime.h"
 #include "feed.h"
@@ -31,10 +32,11 @@ void notice_check(void)
     cur = *n;
     local = FALSE;
     if (!cur.secs) cur.secs = DEFAULT_SECS;     /* cockpit pages are secs / 3: never 0 */
+    if (cur.kind > AR_NK_ALERT) cur.kind = AR_NK_INFO;  /* a kind newer than this cart */
     have = TRUE;
     shown = FALSE;          /* the banner (if up) is rewritten with this one */
     got_at = vtimer;
-    chime_play();
+    chime_notice(cur.chime);
 }
 
 void notice_local(const struct ar_notice *n)
@@ -60,19 +62,41 @@ static void select_it(void)
         }
 }
 
-static u16 head_pal(void) { return (cur.nflags & AR_N_EMERG) ? PAL_TEXT_EMERG : PAL2; }
+/* The look of each kind (AR_NK_*): the title's palette, its icon, and how long it blinks. An aircraft with an
+ * emergency (AR_N_EMERG) looks like an alert without the icon. */
+static bool loud(void) { return cur.kind == AR_NK_ALERT || (cur.nflags & AR_N_EMERG); }
+
+static u16 head_pal(void)
+{
+    if (loud()) return PAL_TEXT_EMERG;                              /* red */
+    switch (cur.kind) {
+    case AR_NK_DOORBELL: return PAL_TEXT_LOW;                       /* green */
+    case AR_NK_INFO:     return PAL_TEXT_HIGH;                      /* white: quiet */
+    default:             return PAL2;                               /* the flyover's cyan */
+    }
+}
+
+static u32 blink_for(void)
+{
+    if (loud()) return cur.secs * 60UL;                             /* the whole time */
+    return cur.kind == AR_NK_INFO ? 0 : BLINK_FOR;
+}
 
 static void show(void)
 {
-    char text[4][AR_NOTICE_COLS + 1];
+    static const u8 icon[] = { 0, RADAR_ICON_INFO, RADAR_ICON_BELL, RADAR_ICON_ALERT };
+    char text[4][AR_NOTICE_COLS];
     u8 pal[4] = { head_pal(), PAL0, PAL0, PAL1 };
 
     select_it();                            /* its blip gets the box; C opens its detail */
     memcpy(text, cur.text, 3 * AR_NOTICE_COLS);     /* rows of AR_NOTICE_COLS: the 4th is the hint */
-    char *t = (char *)text;
-    memcpy(t + 3 * AR_NOTICE_COLS, (cur.nflags & AR_N_ICAO) ? "C DETAILS      B DISMISS" : "               B DISMISS",
-           AR_NOTICE_COLS);
-    radar_box_open(t, pal);
+    if (icon[cur.kind]) {                   /* icon, space, then the title (AR_NOTICE_TITLE characters) */
+        memcpy(&text[0][2], cur.text, AR_NOTICE_TITLE);      /* from cur: no overlap (SGDK has no memmove) */
+        text[0][0] = icon[cur.kind];
+        text[0][1] = ' ';
+    }
+    memcpy(text[3], (cur.nflags & AR_N_ICAO) ? "C DETAILS      B DISMISS" : "               B DISMISS", AR_NOTICE_COLS);
+    radar_box_open((const char *)text, pal, loud() ? PAL_TEXT_EMERG : PAL1);
     shown = TRUE;
     shown_at = vtimer;
 }
@@ -102,7 +126,8 @@ void notice_radar_tick(void)
         notice_banner_close(FALSE);
         return;
     }
-    if (t < BLINK_FOR) radar_box_pal(0, (t / BLINK) & 1 ? PAL0 : head_pal());
+    if (t < blink_for()) radar_box_pal(0, (t / BLINK) & 1 ? PAL0 : head_pal());
+    else radar_box_pal(0, head_pal());
 }
 
 bool notice_banner_up(void) { return have && shown; }

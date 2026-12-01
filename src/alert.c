@@ -28,6 +28,8 @@ static void compose(struct ar_notice *n, const struct ar_rec *r)
     memcpy(n->magic, "AN", 2);
     n->ver = AR_VER;
     n->nflags = AR_N_ICAO | AR_N_EMERG;
+    n->kind = AR_NK_ALERT;                  /* the "!" icon: headlines are at most AR_NOTICE_TITLE (22) */
+    n->chime = AR_NC_ALERT;
     n->id = 1;
     memcpy(n->icao, r->icao, 3);
     n->secs = SHOW_SECS;

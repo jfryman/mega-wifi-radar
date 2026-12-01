@@ -294,8 +294,8 @@ func (lb *logbook) announce(h *logHome, day string, up *upstreamResp) {
 		for i := range up.AC {
 			a := &up.AC[i]
 			if strings.ToLower(strings.TrimPrefix(a.Hex, "~")) == x && a.Lat != nil && a.Lon != nil {
-				n := lb.ns.push(rareNotice(h, a))
-				log.Printf("notice %d (rare %s): %s", n.id, x, n.text())
+				n, res := lb.ns.push(rareNotice(h, a))
+				log.Printf("notice %d (rare %s, %v): %s", n.id, x, res, n.text())
 				break
 			}
 		}
@@ -306,7 +306,7 @@ var compass8 = []string{"N", "NE", "E", "SE", "S", "SW", "W", "NW"}
 
 // rareNotice: "RARE!  RCH4521" / the type's description / "12 NM SW  3,500FT".
 func rareNotice(h *logHome, a *upstreamAC) notice {
-	n := notice{flags: nICAO, secs: noticeSecs}
+	n := notice{flags: nICAO, secs: noticeSecs, kind: nkAircraft, chime: ncFlyover}
 	if v, err := strconv.ParseUint(strings.TrimPrefix(a.Hex, "~"), 16, 24); err == nil {
 		n.icao = uint32(v)
 	}

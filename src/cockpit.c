@@ -96,7 +96,9 @@ static void hud_status(u8 st)
     }
     status = st;
     VDP_setTextPalette(st == ST_LIVE && !nt ? PAL1 : PAL3);
-    VDP_drawText(st == ST_LIVE && nt ? (riding() ? "OVER HOME! " : "OVERHEAD!  ") : text[st], 28, 17);  /* cols 28-38 */
+    static const char *const kind[] = { "OVERHEAD!  ", "NOTICE     ", "DOORBELL!  ", "ALERT!     " };
+    VDP_drawText(st == ST_LIVE && nt ? (riding() ? "OVER HOME! " : kind[nt->kind <= AR_NK_ALERT ? nt->kind : AR_NK_INFO])
+                                     : text[st], 28, 17);  /* cols 28-38 */
     VDP_setTextPalette(PAL1);
 }
 

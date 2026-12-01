@@ -5,7 +5,9 @@
  * airborne aircraft turns up NOTICE_FIRST seconds after the first frame, then every NOTICE_EVERY.
  * Video maps from res/fake/maps.bin (`relay -pack-map`, around KBNA). Weather comes from res/fake/wx.bin (`relay -pack-wx`): a storm recorded around KMCO, shown around home.
  * Built with FAKE_EMERG (`make sim SIM_FLAGS=-DFAKE_EMERG`), the third aircraft squawks 7700 from the second
- * frame on, for the emergency alert (alert.c). */
+ * frame on, for the emergency alert (alert.c). Built with FAKE_NOTICE_KINDS (`make sim
+ * SIM_FLAGS=-DFAKE_NOTICE_KINDS`), notices come every 25 s and take turns: aircraft, doorbell, info, alert (as
+ * radar/notice JSON v1 publishers would send them; lode/ui/notices.md). */
 #include "feed.h"
 
 #ifdef FAKE_FEED
@@ -14,7 +16,11 @@
 #include "settings.h"
 
 #define NOTICE_FIRST    20
+#ifdef FAKE_NOTICE_KINDS
+#define NOTICE_EVERY    25
+#else
 #define NOTICE_EVERY    90
+#endif
 
 static const struct ar_hdr *last_frame;
 static u32 notice_at;                       /* vtimer of the next notice */
@@ -72,6 +78,27 @@ enum feed_err feed_notice(const struct ar_notice **n)
     }
     if (!r) { *n = &nt; return FEED_OK; }
     nt.id = ++notice_id;
+    nt.kind = AR_NK_AIRCRAFT;
+    nt.chime = AR_NC_FLYOVER;
+#ifdef FAKE_NOTICE_KINDS
+    static const struct { u8 kind, chime, secs; const char *text[3]; } other[3] = {
+        { AR_NK_DOORBELL, AR_NC_DOORBELL, 20, { "DING DONG!", "FRONT DOOR", "SOMEONE IS AT THE DOOR" } },
+        { AR_NK_INFO, AR_NC_NONE, 15, { "LAUNDRY DONE", "THE WASHER HAS FINISHED", "" } },
+        { AR_NK_ALERT, AR_NC_ALERT, 20, { "SMOKE ALARM", "KITCHEN DETECTOR", "CHECK THE HOUSE NOW" } },
+    };
+    u16 k = (notice_id - 1) & 3;
+    if (k) {
+        nt.kind = other[k - 1].kind;
+        nt.chime = other[k - 1].chime;
+        nt.secs = other[k - 1].secs;
+        for (u16 l = 0; l < 3; l++) {
+            const char *s = other[k - 1].text[l];
+            for (u16 c = 0; c < AR_NOTICE_COLS; c++) nt.text[l * AR_NOTICE_COLS + c] = *s ? *s++ : ' ';
+        }
+        *n = &nt;
+        return FEED_OK;
+    }
+#endif
     nt.nflags = AR_N_ICAO;
     memcpy(nt.icao, r->icao, 3);
     nt.secs = 15;

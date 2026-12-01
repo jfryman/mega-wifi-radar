@@ -40,7 +40,7 @@ Use up/down to move between rows; each row lists its controls below.
 | TAGS | left/right: ALL / SELECTED / OFF (only here: left/right zoom on the radar) |
 | WEATHER | left/right: ON / OFF. Rain and storms from NEXRAD radar behind the traffic, as stippled cells (light, moderate, heavy); US only, refreshed every 5 minutes and after a zoom |
 | MAP | left/right: ON / OFF. Runways of the airports in view, and the home airport's extended centrelines (10 nm, a tick every mile) out to 25 nm range |
-| SOUND | left/right: ON / OFF, the boot sounds and the flyover notice chime; switching it on plays the chime |
+| SOUND | left/right: ON / OFF, the boot sounds and the notice chimes; switching it on plays the chime |
 | AMBIENT | left/right: OFF / AFTER 1, 5 or 15 MIN. Left alone that long, the radar tours flights by itself (details, then a 75 s cockpit ride, then a minute on the radar); the panel shows `NET OK AUTO`; any button takes over again |
 | AIRPORT | left/right steps through airports; C jumps to the next letter; A types an ICAO code (1,143 large airports with scheduled service) |
 | WI-FI | A: scan, pick a network, type the password, connect. The network is saved on the module. |
@@ -103,6 +103,12 @@ B dismisses it. Tags move out of its way while it's open. If the detail pop-up i
 until it closes. A chime plays as it
 arrives (setup's SOUND turns it off); some home airports have a tune of their own. In the cockpit view the notice
 never covers the view: `OVERHEAD!` shows next to the callsign and the notice scrolls across the bottom row once.
+
+**Other notices:** the relay can pass on anything published to its `radar/notice` topic (see
+[notices.md](notices.md)): a doorbell (a bell icon, green title, a ding-dong), information (an "i", white, no
+blink, usually silent) or an alert (a "!", red border and title blinking the whole time, the hi-lo tone). They use
+the same box, B dismisses them, and the cockpit view says `DOORBELL!`, `NOTICE` or `ALERT!`. They only arrive
+while the cartridge is on: what happened while it was off is never shown later.
 
 ## What's on screen
 

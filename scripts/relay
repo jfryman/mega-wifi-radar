@@ -18,7 +18,7 @@
 # macOS, avahi-publish on Linux. Set RELAY_MDNS=0 to skip that.
 #
 # Configuration (relay/main.go serverEnv): RELAY_* and MQTT_* variables in this shell are passed to the
-# container (MQTT_BROKER_HOST, MQTT_BROKER_PORT, MQTT_USERNAME, MQTT_PASSWORD, MQTT_TOPIC, ...). With the dev
+# container (MQTT_BROKER_HOST, MQTT_BROKER_PORT, MQTT_USERNAME, MQTT_PASSWORD, MQTT_TOPIC, ..., and RADAR_NOTICE_TOPIC). With the dev
 # broker up (scripts/mqtt start) and no MQTT_BROKER_HOST set, the relay joins its network and uses it.
 set -eu
 
@@ -77,7 +77,7 @@ config_args() {
     # The logbook's SQLite file on a named volume, so it survives restarts and rebuilds (lode/relay/logbook.md).
     if [ -z "${RELAY_DB:-}" ]; then printf '%s\n' -v mwradar-data:/data -e RELAY_DB=/data/relay.db; fi
     # Names only (-e VAR), so values such as MQTT_PASSWORD never show in ps. RELAY_PORT/IMAGE/MDNS are this script's.
-    env | grep -E '^(RELAY|MQTT)_[A-Z_]*=' | cut -d= -f1 | grep -v -x -e RELAY_PORT -e RELAY_IMAGE -e RELAY_MDNS \
+    env | grep -E '^(RELAY|MQTT)_[A-Z_]*=|^RADAR_NOTICE_TOPIC=' | cut -d= -f1 | grep -v -x -e RELAY_PORT -e RELAY_IMAGE -e RELAY_MDNS \
         | while read -r v; do printf '%s\n' -e "$v"; done
     return 0
 }

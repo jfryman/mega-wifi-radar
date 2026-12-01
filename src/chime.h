@@ -7,6 +7,9 @@
 
 /* Start it (cuts off one that's playing). Main loop. */
 void chime_play(void);
+/* A notice's chime by its AR_NC_* (relay notices): flyover = chime_play(), doorbell, soft, alert; none or a
+ * chime this cart doesn't know is silent. Main loop. */
+void chime_notice(u8 chime);
 /* The emergency-squawk alert instead (alert.c): a hi-lo tone, three times. */
 void chime_alert(void);
 /* Key notes on and off as their time comes: every frame, from the radar's V-Int, or from the cockpit and

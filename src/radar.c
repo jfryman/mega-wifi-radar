@@ -69,7 +69,7 @@ static const s8 ltag[L_DIRS][2] = {
 #define LEAD_DIR(l) ((l) & 7)
 #define LEAD_LEN(l) (((l) >> 3) & 3)
 
-static u16 t_blip, t_box, t_ofont, t_lead, t_wx;
+static u16 t_blip, t_box, t_ofont, t_lead, t_wx, t_icon;
 static u16 k_scale;
 static u8 grid[GRID_H][GRID_W];         /* tag/label occupancy per plane-A cell */
 static u8 label_bits[GRID_H * GRID_W / 8];     /* permanent: ring labels + compass, 1 bit per plane-A cell */
@@ -131,6 +131,8 @@ static volatile u8 popup_want, popup_on;
 static const u8 box_size[BOX_STEPS + 1][2] = { { 0, 0 }, { 4, 3 }, { 12, 5 }, { 20, 7 }, { BOX_COLS, BOX_ROWS } };
 static char box_text[4][AR_NOTICE_COLS];    /* the 3 lines, then the hint */
 static u8 box_pal[4];
+static u8 box_frame = PAL1;                 /* the border's palette: red for alerts */
+static volatile u8 box_redraw;              /* the border changed colour while open: draw it again */
 static volatile u8 box_target;              /* 0 shut .. BOX_STEPS open */
 static volatile u8 box_fast;                /* shut without waiting between steps (under the pop-up) */
 static volatile u8 box_text_dirty;          /* text rows to write once open */
@@ -150,6 +152,12 @@ static const u32 frame_tiles[9][8] = {
     { 0xEFFEEEEE, 0xEFFEEEEE, 0xEFFEEEEE, 0xEFFEEEEE, 0xEFFFEEEE, 0xEEFFFFFF, 0xEEEFFFFF, E },  /* BL */
     { E, E, E, E, E, 0xFFFFFFFF, 0xFFFFFFFF, E },                                             /* B */
     { 0xEEEEEFFE, 0xEEEEEFFE, 0xEEEEEFFE, 0xEEEEEFFE, 0xEEEEFFFE, 0xFFFFFFEE, 0xFFFFFEEE, E },  /* BR */
+};
+/* Notice kind icons (radar_box_open text bytes 1..3): info, doorbell, alert; text colour (15) on the box's fill (14). */
+static const u32 icon_tiles[3][8] = {
+    { 0xEFFFFFFE, 0xFFFEEFFF, 0xFFFFFFFF, 0xFFFEEFFF, 0xFFFEEFFF, 0xFFFEEFFF, 0xEFFFFFFE, E },     /* i in a disc */
+    { 0xEEEFFEEE, 0xEEFFFFEE, 0xEEFFFFEE, 0xEEFFFFEE, 0xEFFFFFFE, 0xFFFFFFFF, 0xEEEFFEEE, E },     /* bell */
+    { 0xEEEFFEEE, 0xEEFFFFEE, 0xEEFEEFEE, 0xEFFEEFFE, 0xEFFEEFFE, 0xFFFFFFFF, 0xFFFEEFFF, 0xFFFFFFFF },  /* ! in a triangle */
 };
 #undef E
 
@@ -499,7 +507,7 @@ static void box_rows(u16 r0, u16 r1)
         for (s16 cx = ux; cx < ux + uw; cx++) {
             if (!w || cx < x || cx >= x + w || cy < y || cy >= y + h) { *data = wx_word(cx, cy); continue; }
             u16 k = (cy == y ? 0 : cy == y + h - 1 ? 6 : 3) + (cx == x ? 0 : cx == x + w - 1 ? 2 : 1);
-            *data = TILE_ATTR_FULL(PAL1, TRUE, FALSE, FALSE, t_frame + k);
+            *data = TILE_ATTR_FULL(box_frame, TRUE, FALSE, FALSE, t_frame + k);
         }
     }
 }
@@ -549,6 +557,14 @@ static void box_tick(void)
         }
         return;
     }
+    if (box_redraw && box_cur && box_cur == box_target) {   /* same rectangle, new border colour */
+        box_redraw = 0;
+        box_from = box_cur;
+        box_rows(0, 4);
+        box_phase = 1;
+        box_text_dirty = 0x0F;
+        return;
+    }
     if (box_cur != box_target) {
         static u8 wait;
         if (wait && !box_fast) { wait--; return; }
@@ -569,11 +585,12 @@ static void box_tick(void)
         box_text_dirty &= ~(1 << r);
         box_rect(BOX_STEPS, &x, &y, &w, &h);
         vu16 *data = (vu16 *)VDP_DATA_PORT;
-        u16 base = TILE_ATTR(box_pal[r], TRUE, FALSE, FALSE) + t_ofont - 32;
+        u16 attr = TILE_ATTR(box_pal[r], TRUE, FALSE, FALSE), base = attr + t_ofont - 32;
         *(vu32 *)VDP_CTRL_PORT = VDP_WRITE_VRAM_ADDR((u32)(VDP_BG_A + ((((y + row_of[r]) << 6) + x + 1) << 1)));
         for (u16 i = 0; i < AR_NOTICE_COLS; i++) {
             u8 c = box_text[r][i];
-            *data = base + (c >= 32 && c < 32 + FONT_LENGTH ? c : ' ');
+            if (c >= RADAR_ICON_INFO && c <= RADAR_ICON_ALERT) *data = attr + t_icon + c - RADAR_ICON_INFO;
+            else *data = base + (c >= 32 && c < 32 + FONT_LENGTH ? c : ' ');
         }
     }
 }
@@ -886,6 +903,8 @@ void radar_init(void)
     VDP_loadTileData((const u32 *)lead_tiles, t_lead, 4, DMA);
     t_wx = t_lead + 4;
     VDP_loadTileData((const u32 *)radar_wx_tiles, t_wx, 3, DMA);
+    t_icon = t_wx + 3;
+    VDP_loadTileData((const u32 *)icon_tiles, t_icon, 3, DMA);
 
     memset(tracks, 0, TR_MAX * sizeof(struct track));
     memset((void *)tr_state, 0, sizeof(tr_state));
@@ -902,7 +921,7 @@ void radar_init(void)
     memset(popup_text, ' ', sizeof(popup_text));
     popup_dirty = 0;
     popup_want = popup_on = 0;
-    box_target = box_cur = box_from = box_phase = box_fast = box_text_dirty = 0;
+    box_target = box_cur = box_from = box_phase = box_fast = box_text_dirty = box_redraw = 0;
     selected = -1;
     rotations = 0;
     redraw_cursor = 0;
@@ -982,11 +1001,13 @@ s16 radar_selected(void) { return selected; }
 u16 radar_rotations(void) { return rotations; }
 u16 radar_joy(void) { return joy; }
 
-void radar_box_open(const char *text, const u8 pal[4])
+void radar_box_open(const char *text, const u8 pal[4], u8 frame)
 {
     SYS_disableInts();
     memcpy(box_text, text, sizeof(box_text));
     memcpy(box_pal, pal, sizeof(box_pal));
+    if (frame != box_frame && box_cur) box_redraw = 1;
+    box_frame = frame;
     box_text_dirty = 0x0F;
     box_fast = 0;
     box_target = BOX_STEPS;

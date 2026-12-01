@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	frameVer     = 8 // AR_VER: the relay and the cart only talk at the same version
+	frameVer     = 9 // AR_VER: the relay and the cart only talk at the same version
 	hdrSize      = 16
 	recSize      = 28
 	maxRecs      = 96

@@ -112,6 +112,9 @@ var relayInts = map[string]int64{
 	"AR_TRACK_SIZE": trackSize, "AR_K_FOUND": kFound, "AR_K_GROUND": kGround, "AR_K_EMERG": kEmerg,
 	"AR_K_ALT_UNK": kAltUnk, "AR_STRIP_CELLS": stripCells, "AR_K_NOTICE": kNotice,
 	"AR_NOTICE_SIZE": noticeSize, "AR_NOTICE_COLS": noticeCols, "AR_N_ICAO": nICAO, "AR_N_EMERG": nEmerg,
+	"AR_NOTICE_TITLE": noticeTitle, "AR_NK_AIRCRAFT": nkAircraft, "AR_NK_INFO": nkInfo, "AR_NK_DOORBELL": nkDoorbell,
+	"AR_NK_ALERT": nkAlert, "AR_NC_NONE": ncNone, "AR_NC_FLYOVER": ncFlyover, "AR_NC_DOORBELL": ncDoorbell,
+	"AR_NC_SOFT": ncSoft, "AR_NC_ALERT": ncAlert,
 	"AR_MAP_MAX": mapMax, "AR_MAP_HDR": mapHdr, "AR_M_NONE": mNone,
 	"AR_LOG_HDR": logHdr, "AR_LOG_RECS": logRecs, "AR_LOG_RARE": logRare, "AR_L_NEW": lNew,
 	"AR_R_MIL": rMil, "AR_R_FLAGGED": rFlagged, "AR_R_TYPE": rType,
@@ -220,7 +223,7 @@ func TestContractLayout(t *testing.T) {
 		heading: 0xC001, bank: -27, age: 0xC8, alt: -0x1718, gs: 0x191A, vrate: -0x1B1C,
 		cs: [8]byte{'S', 'W', 'A', '6', '9', '2', ' ', ' '}}
 	encK := tk.encode()
-	nt := notice{id: 0xBEEF, icao: 0x102030, flags: 0x03, secs: 0x0F}
+	nt := notice{id: 0xBEEF, icao: 0x102030, flags: 0x03, secs: 0x0F, kind: 0x02, chime: 0x04}
 	for i, l := range []string{"OVERHEAD!  SWA1234", "SOUTHWEST   B738", "BNA > MDW  1,800FT 160KT"} {
 		padASCII(nt.lines[i][:], l)
 	}
@@ -328,6 +331,8 @@ func TestContractLayout(t *testing.T) {
 			"id":     func(n int) []byte { return be(uint64(nt.id), n) },
 			"icao":   func(n int) []byte { return be(uint64(nt.icao), n) },
 			"secs":   func(n int) []byte { return be(uint64(nt.secs), n) },
+			"kind":   func(n int) []byte { return be(uint64(nt.kind), n) },
+			"chime":  func(n int) []byte { return be(uint64(nt.chime), n) },
 			"text": func(int) []byte {
 				return append(append(append([]byte{}, nt.lines[0][:]...), nt.lines[1][:]...), nt.lines[2][:]...)
 			},
@@ -565,6 +570,7 @@ func TestContractHTTP(t *testing.T) {
 	src.lastAt = time.Now()
 	ns := newNotices(src, time.Minute)
 	ns.next = 0xFFFE // the first id (0xFFFF) is "newer" than 0 and older than 1: ids wrap
+	ns.polled()      // a cart is on: the gate lets notices in
 	nt, _ := ns.add(atcFlight{UUID: "u", Number: "SWA1234"})
 	for _, seen := range []uint16{0, nt.id - 1, nt.id} {
 		want := seen != nt.id

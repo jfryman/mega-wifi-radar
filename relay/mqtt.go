@@ -2,7 +2,7 @@ package main
 
 // A minimal MQTT 3.1.1 subscriber, stdlib only (like mdns.go): CONNECT with a clean session, SUBSCRIBE at
 // QoS 1, PUBLISH in (QoS 0/1, acknowledged), PINGREQ, and an empty retained PUBLISH to clear a retained topic.
-// Enough to read the owner's atc-mqtt flight feed (lode/plans/flyover-notices.md); no TLS, no QoS 2 out.
+// Enough to read the owner's atc-mqtt flight feed and the radar/notice topic (lode/ui/notices.md); no TLS, no QoS 2 out.
 
 import (
 	"bufio"
@@ -16,6 +16,7 @@ import (
 	"log"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -35,9 +36,35 @@ const (
 type mqttConfig struct {
 	host, user, pass string
 	port             int
-	topic, clientID  string
-	clear            bool // after a retained message, publish an empty retained one to clear the topic
+	topic, clientID  string // topic: atc-mqtt's flights ("": not subscribed)
+	noticeTopic      string // radar/notice JSON v1 ("": not subscribed)
+	clear            bool   // after a retained message on topic, publish an empty retained one to clear it
 	keepalive        time.Duration
+}
+
+// topics lists what the session subscribes to.
+func (c mqttConfig) topics() []string {
+	var t []string
+	for _, s := range []string{c.topic, c.noticeTopic} {
+		if s != "" {
+			t = append(t, s)
+		}
+	}
+	return t
+}
+
+// topicMatch reports whether a topic name matches a subscription filter (MQTT 3.1.1 + and # wildcards).
+func topicMatch(filter, topic string) bool {
+	f, t := strings.Split(filter, "/"), strings.Split(topic, "/")
+	for i, p := range f {
+		if p == "#" {
+			return true
+		}
+		if i >= len(t) || (p != "+" && p != t[i]) {
+			return false
+		}
+	}
+	return len(f) == len(t)
 }
 
 func (c mqttConfig) addr() string { return net.JoinHostPort(c.host, strconv.Itoa(c.port)) }
@@ -123,7 +150,8 @@ func mqttServe(conn net.Conn, cfg mqttConfig, handle func(mqttMessage)) (connect
 	if body[1] != 0 {
 		return false, fmt.Errorf("broker refused the connection: %s", connackReason(body[1]))
 	}
-	if err := write(mqttSubscribePacket(1, cfg.topic)); err != nil {
+	topics := cfg.topics()
+	if err := write(mqttSubscribePacket(1, topics...)); err != nil {
 		return true, err
 	}
 
@@ -152,10 +180,21 @@ func mqttServe(conn net.Conn, cfg mqttConfig, handle func(mqttMessage)) (connect
 		}
 		switch typ & 0xF0 {
 		case mqttSuback:
-			if len(body) < 3 || body[2] == 0x80 {
-				return true, fmt.Errorf("broker refused the subscription to %q", cfg.topic)
+			if len(body) < 2+len(topics) {
+				return true, fmt.Errorf("short SUBACK")
 			}
-			log.Printf("mqtt: %s: subscribed to %q (QoS %d)", cfg.addr(), cfg.topic, body[2])
+			refused := 0
+			for i, t := range topics {
+				if body[2+i] == 0x80 { // an ACL without this topic: the others still work
+					refused++
+					log.Printf("mqtt: %s: broker refused the subscription to %q (check the user's ACL)", cfg.addr(), t)
+					continue
+				}
+				log.Printf("mqtt: %s: subscribed to %q (QoS %d)", cfg.addr(), t, body[2+i])
+			}
+			if refused == len(topics) {
+				return true, fmt.Errorf("broker refused every subscription (%q)", topics)
+			}
 		case mqttPublish:
 			m, id, err := mqttParsePublish(typ, body)
 			if err != nil {
@@ -169,7 +208,7 @@ func mqttServe(conn net.Conn, cfg mqttConfig, handle func(mqttMessage)) (connect
 			if len(m.payload) == 0 { // a cleared retained topic (possibly our own clear echoed back)
 				continue
 			}
-			if m.retained && cfg.clear {
+			if m.retained && cfg.clear && cfg.topic != "" && topicMatch(cfg.topic, m.topic) {
 				if err := write(mqttPublishPacket(m.topic, nil, true)); err != nil {
 					return true, err
 				}
@@ -242,10 +281,12 @@ func mqttConnectPacket(cfg mqttConfig, keep time.Duration) []byte {
 	return mqttPacket(mqttConnect, b)
 }
 
-func mqttSubscribePacket(id uint16, topic string) []byte {
+func mqttSubscribePacket(id uint16, topics ...string) []byte {
 	b := binary.BigEndian.AppendUint16(nil, id)
-	b = mqttString(b, topic)
-	return mqttPacket(mqttSubscribe, append(b, 1)) // QoS 1, as atc-mqtt publishes
+	for _, t := range topics {
+		b = append(mqttString(b, t), 1) // QoS 1, as atc-mqtt publishes
+	}
+	return mqttPacket(mqttSubscribe, b)
 }
 
 // mqttPublishPacket builds a QoS 0 PUBLISH (only used to clear a retained topic).

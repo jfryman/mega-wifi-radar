@@ -219,6 +219,10 @@ func main() {
 	flag.IntVar(&mq.port, "mqtt-port", 1883, "MQTT broker port")
 	flag.StringVar(&mq.user, "mqtt-user", "", "MQTT user name (password: MQTT_PASSWORD)")
 	flag.StringVar(&mq.topic, "mqtt-topic", "atc/status", "MQTT topic atc-mqtt publishes flights to")
+	atcOn := flag.Bool("atc-notices", true, "flyover notices from atc-mqtt on -mqtt-topic (false: not subscribed, e.g. once flyovers come through -notice-topic)")
+	flag.StringVar(&mq.noticeTopic, "notice-topic", "radar/notice", "MQTT topic for radar/notice JSON v1 (docs/notices.md); empty or off: not subscribed")
+	cartLive := flag.Duration("notice-cart-live", defaultCartLive, "a notice is only taken while a cart polled this recently")
+	noticeGap := flag.Duration("notice-min-gap", defaultMinGap, "at most one notice per this; a newer one supersedes the one waiting")
 	flag.BoolVar(&mq.clear, "mqtt-clear", false, "clear a retained message on the topic after reading it")
 	flag.StringVar(&mq.clientID, "mqtt-client-id", mqttClientID(), "MQTT client id")
 	noticeTTL := flag.Duration("notice-ttl", 30*time.Second, "how long a flyover notice waits for a cart")
@@ -331,6 +335,7 @@ func main() {
 	mux := http.NewServeMux()
 	src := newSource(*upstream, *interval)
 	ns := newNotices(src, *noticeTTL)
+	ns.live, ns.minGap = *cartLive, *noticeGap
 	wx := newWx(*wxURL)
 	lb, err := openLogbook(*dbPath, src, ns)
 	if err != nil {
@@ -342,6 +347,7 @@ func main() {
 	mux.Handle("GET "+wxPath, wxHandler(wx))
 	mux.Handle("GET "+mapPath, mapHandler())
 	mux.Handle("GET "+noticePath, noticeHTTP(ns))
+	mux.Handle("GET /v1/stats", statsHandler(ns))
 	mux.Handle("GET "+detailPath, detailHandler(src))
 	mux.Handle("GET "+terrainPath, terrainHandler(src, el))
 	mux.Handle("GET "+trackPath, trackHandler(src, el, newTurns(), ns))
@@ -355,9 +361,18 @@ func main() {
 			go serveMDNS(newAdvert(host, uint16(port)))
 		}
 	}
-	if mq.host != "" {
-		log.Printf("mqtt: %s, topic %q, user %q, client %s", mq.addr(), mq.topic, mq.user, mq.clientID)
-		go runMQTT(context.Background(), mq, ns.handle)
+	if !*atcOn {
+		mq.topic = ""
+	}
+	if strings.EqualFold(mq.noticeTopic, "off") { // an empty environment variable can't turn it off
+		mq.noticeTopic = ""
+	}
+	if mq.host != "" && len(mq.topics()) > 0 {
+		log.Printf("mqtt: %s, topics %q (atc-mqtt %q, radar notices %q), user %q, client %s", mq.addr(), mq.topics(),
+			mq.topic, mq.noticeTopic, mq.user, mq.clientID)
+		go runMQTT(context.Background(), mq, mqttRouter(mq, ns))
+	} else if mq.host != "" {
+		log.Printf("mqtt: no topics (-atc-notices=false, no -notice-topic): no notices")
 	} else {
 		log.Printf("mqtt: off (no MQTT_BROKER_HOST): no flyover notices")
 	}
@@ -368,27 +383,51 @@ func main() {
 	log.Fatal(http.ListenAndServe(*listen, mux))
 }
 
+// mqttRouter sends each message to its topic's handler: radar/notice first (its filter may be the narrower one).
+func mqttRouter(cfg mqttConfig, ns *notices) func(mqttMessage) {
+	return func(m mqttMessage) {
+		switch {
+		case cfg.noticeTopic != "" && topicMatch(cfg.noticeTopic, m.topic):
+			ns.handleRadarNotice(m)
+		case cfg.topic != "" && topicMatch(cfg.topic, m.topic):
+			ns.handle(m)
+		}
+	}
+}
+
+// statsHandler serves GET /v1/stats: the notice gate's counters as JSON (not part of the cart contract).
+func statsHandler(ns *notices) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"notices": ns.statsSnapshot()})
+	}
+}
+
 // serverEnv maps the server's flags to environment variables, for containers and the cluster. The MQTT
 // names are atc-mqtt's own, so both services can share one secret / config map.
 var serverEnv = map[string]string{
-	"listen":         "RELAY_LISTEN",
-	"upstream":       "RELAY_UPSTREAM",
-	"min-interval":   "RELAY_MIN_INTERVAL",
-	"mdns":           "RELAY_MDNS",
-	"dem":            "RELAY_DEM",
-	"mqtt-host":      "MQTT_BROKER_HOST",
-	"mqtt-port":      "MQTT_BROKER_PORT",
-	"mqtt-user":      "MQTT_USERNAME",
-	"mqtt-topic":     "MQTT_TOPIC",
-	"mqtt-clear":     "MQTT_CLEAR",
-	"mqtt-client-id": "MQTT_CLIENT_ID",
-	"notice-ttl":     "RELAY_NOTICE_TTL",
-	"sky":            "RELAY_SKY",
-	"lights":         "RELAY_LIGHTS",
-	"wx":             "RELAY_WX",
-	"db":             "RELAY_DB",
-	"replay":         "RELAY_REPLAY",
-	"replay-from":    "RELAY_REPLAY_FROM",
+	"listen":           "RELAY_LISTEN",
+	"upstream":         "RELAY_UPSTREAM",
+	"min-interval":     "RELAY_MIN_INTERVAL",
+	"mdns":             "RELAY_MDNS",
+	"dem":              "RELAY_DEM",
+	"mqtt-host":        "MQTT_BROKER_HOST",
+	"mqtt-port":        "MQTT_BROKER_PORT",
+	"mqtt-user":        "MQTT_USERNAME",
+	"mqtt-topic":       "MQTT_TOPIC",
+	"mqtt-clear":       "MQTT_CLEAR",
+	"mqtt-client-id":   "MQTT_CLIENT_ID",
+	"notice-ttl":       "RELAY_NOTICE_TTL",
+	"atc-notices":      "RELAY_ATC_NOTICES",
+	"notice-topic":     "RADAR_NOTICE_TOPIC",
+	"notice-cart-live": "RELAY_NOTICE_CART_LIVE",
+	"notice-min-gap":   "RELAY_NOTICE_MIN_GAP",
+	"sky":              "RELAY_SKY",
+	"lights":           "RELAY_LIGHTS",
+	"wx":               "RELAY_WX",
+	"db":               "RELAY_DB",
+	"replay":           "RELAY_REPLAY",
+	"replay-from":      "RELAY_REPLAY_FROM",
 }
 
 // envFlags sets flags from non-empty environment variables before Parse, so a command-line flag

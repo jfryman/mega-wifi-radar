@@ -1,8 +1,11 @@
 package main
 
-// Flyover notices from the owner's atc-mqtt service (lode/plans/flyover-notices.md): flights entering its
-// geofence become short three-line notices the cart can show. The relay keeps the newest few for a TTL and
-// nothing per cart; the cart asks for anything after the last id it saw.
+// Notices (lode/ui/notices.md): flights entering the owner's atc-mqtt geofence, the logbook's rare sightings, and
+// anything published on radar/notice (radarnotice.go, docs/notices.md) become short three-line notices the cart
+// can show. Every notice passes one delivery gate (offer): live-only (a cart polled in the last few seconds,
+// the notice not past its expiry), deduplicated, and rate-limited. The relay keeps the newest few until they
+// expire and nothing per cart; the cart asks for anything after the last id it saw. Nothing is queued for a cart
+// that isn't there, so a cart switched on later never gets a backlog.
 
 import (
 	"crypto/rand"
@@ -22,9 +25,10 @@ import (
 
 const (
 	noticePath    = "/v1/notice"
-	noticeSize    = 82               // AR_NOTICE_SIZE
+	noticeSize    = 84               // AR_NOTICE_SIZE
 	noticeKeep    = 4                // notices kept
 	noticeCols    = 24               // AR_NOTICE_COLS: characters per line (inside the cart's notice box)
+	noticeTitle   = 22               // AR_NOTICE_TITLE: a published title's characters (the cart's icon goes in front)
 	noticeSecs    = 15               // how long the cart shows one
 	noticeMaxAge  = 90 * time.Second // flights reported longer ago than this are dropped (a backlog, a slow broker)
 	matchMaxAge   = 15 * time.Second // the adsb.fi snapshot must be this fresh to match against
@@ -33,6 +37,15 @@ const (
 	matchCSMaxNM  = 10 // a callsign match may be further off (FR24 positions lag up to a poll interval)
 	nICAO         = 0x01
 	nEmerg        = 0x02
+	nkAircraft    = 0 // AR_NK_*: how the cart draws it
+	nkInfo        = 1
+	nkDoorbell    = 2
+	nkAlert       = 3
+	ncNone        = 0 // AR_NC_*: which chime the cart plays
+	ncFlyover     = 1
+	ncDoorbell    = 2
+	ncSoft        = 3
+	ncAlert       = 4
 	seenUUIDsKeep = time.Hour
 )
 
@@ -81,9 +94,12 @@ func parseATC(payload []byte) ([]atcFlight, error) {
 type notice struct {
 	id    uint16 // never 0: the cart's "none seen yet"
 	at    time.Time
+	exp   time.Time // gone after this; zero: at + the ring's TTL
 	icao  uint32
 	flags uint8 // nICAO, nEmerg
 	secs  uint8
+	kind  uint8 // nk*
+	chime uint8 // nc*
 	lines [3][noticeCols]byte
 }
 
@@ -93,11 +109,12 @@ func (n *notice) encode() []byte {
 	b[0], b[1], b[2], b[3] = 'A', 'N', frameVer, n.flags
 	binary.BigEndian.PutUint16(b[4:], n.id)
 	b[6], b[7], b[8], b[9] = byte(n.icao>>16), byte(n.icao>>8), byte(n.icao), n.secs
+	b[10], b[11] = n.kind, n.chime
 	for i := range n.lines {
 		if n.id == 0 {
-			padASCII(b[10+i*noticeCols:10+(i+1)*noticeCols], "")
+			padASCII(b[12+i*noticeCols:12+(i+1)*noticeCols], "")
 		} else {
-			copy(b[10+i*noticeCols:], n.lines[i][:])
+			copy(b[12+i*noticeCols:], n.lines[i][:])
 		}
 	}
 	return b
@@ -107,22 +124,48 @@ func (n *notice) text() string {
 	return fmt.Sprintf("%s|%s|%s", n.lines[0][:], n.lines[1][:], n.lines[2][:])
 }
 
-// notices is the relay's notice ring.
+// notices is the relay's notice ring and its delivery gate.
 type notices struct {
-	src *source // for the ICAO match; nil in tests that don't need one
-	ttl time.Duration
-	now func() time.Time
+	src    *source // for the ICAO match; nil in tests that don't need one
+	ttl    time.Duration
+	live   time.Duration // a cart counts as on if it polled a frame or track this recently
+	minGap time.Duration // at most one notice into the ring per minGap; a newer one supersedes the one waiting
+	now    func() time.Time
 
-	mu   sync.Mutex
-	ring []notice
-	next uint16
-	seen map[string]time.Time // flight_uuid -> when (QoS 1 can redeliver; atc-mqtt repeats nothing else)
+	mu       sync.Mutex
+	ring     []notice
+	next     uint16
+	seen     map[string]time.Time // flight_uuid -> when (QoS 1 can redeliver; atc-mqtt repeats nothing else)
+	lastPoll time.Time            // the last frame or track request from any cart
+	lastOut  time.Time            // the last notice put in the ring
+	pending  *notice              // waiting out minGap (newest wins)
+	dedupe   map[string]time.Time // dedupe_key -> until
+	served   uint16               // the last id a cart fetched (for the delivered count)
+	stats    noticeStats
 }
+
+// noticeStats counts what the gate did (GET /v1/stats, and the log).
+type noticeStats struct {
+	Accepted       uint64 `json:"accepted"`        // put in the ring for carts to fetch
+	Delivered      uint64 `json:"delivered"`       // fetched by a cart (first fetch of each id)
+	DroppedStale   uint64 `json:"dropped_stale"`   // past ts + ttl_seconds, on arrival or while waiting out the gap
+	DroppedNoCart  uint64 `json:"dropped_no_cart"` // no cart polling
+	DroppedInvalid uint64 `json:"dropped_invalid"` // radar/notice JSON the relay couldn't use
+	DroppedRetain  uint64 `json:"dropped_retained"`
+	Deduped        uint64 `json:"deduped"`    // a dedupe_key seen within its ttl
+	Superseded     uint64 `json:"superseded"` // replaced by a newer one while waiting out the gap
+}
+
+const (
+	defaultCartLive = 10 * time.Second // the radar polls every sweep (4.3 s; 5.1 s PAL), cockpit every 2 s
+	defaultMinGap   = 5 * time.Second
+)
 
 func newNotices(src *source, ttl time.Duration) *notices {
 	var b [2]byte
 	rand.Read(b[:]) // a restarted relay mustn't reuse the ids a cart remembers
-	return &notices{src: src, ttl: ttl, now: time.Now, next: binary.BigEndian.Uint16(b[:]), seen: map[string]time.Time{}}
+	return &notices{src: src, ttl: ttl, live: defaultCartLive, minGap: defaultMinGap, now: time.Now,
+		next: binary.BigEndian.Uint16(b[:]), seen: map[string]time.Time{}, dedupe: map[string]time.Time{}}
 }
 
 // handle is the MQTT callback.
@@ -133,22 +176,28 @@ func (ns *notices) handle(m mqttMessage) {
 		return
 	}
 	for _, f := range flights {
-		if n, ok := ns.add(f); ok {
-			icao := "no match"
-			if n.flags&nICAO != 0 {
-				icao = fmt.Sprintf("icao %06x", n.icao)
-			}
-			log.Printf("notice %d (%s): %s", n.id, icao, n.text())
+		n, res := ns.add(f)
+		if n.lines[0][0] == 0 {
+			continue // a QoS 1 redelivery, or a report too old to compose
 		}
+		icao := "no match"
+		if n.flags&nICAO != 0 {
+			icao = fmt.Sprintf("icao %06x", n.icao)
+		}
+		log.Printf("notice %d (%s, %v): %s", n.id, icao, res, n.text())
 	}
 }
 
-// add turns one entering flight into a notice. It reports false for a duplicate or a stale report.
-func (ns *notices) add(f atcFlight) (notice, bool) {
+// add turns one entering flight into a notice and offers it. A QoS 1 redelivery is offerDeduped, a report
+// older than noticeMaxAge offerStale (both with the zero notice).
+func (ns *notices) add(f atcFlight) (notice, offerResult) {
 	now := ns.now()
 	if t, err := time.Parse(time.RFC3339, f.Timestamp); err == nil && now.Sub(t) > noticeMaxAge {
 		log.Printf("notice: %s reported %v ago: dropped", f.Number, now.Sub(t).Round(time.Second))
-		return notice{}, false
+		ns.mu.Lock()
+		ns.stats.DroppedStale++
+		ns.mu.Unlock()
+		return notice{}, offerStale
 	}
 	var ac *upstreamAC
 	if ns.src != nil {
@@ -164,21 +213,103 @@ func (ns *notices) add(f atcFlight) (notice, bool) {
 	}
 	if f.UUID != "" {
 		if _, dup := ns.seen[f.UUID]; dup {
-			return notice{}, false
+			return notice{}, offerDeduped
 		}
 		ns.seen[f.UUID] = now
 	}
-	return ns.pushLocked(composeNotice(f, ac), now), true
+	return ns.offerLocked(composeNotice(f, ac), now.Add(ns.ttl), "", now)
 }
 
-// push adds a notice composed elsewhere (the logbook's rare sightings) to the ring.
-func (ns *notices) push(n notice) notice {
+// push offers a notice composed elsewhere (the logbook's rare sightings), live for the ring's TTL.
+func (ns *notices) push(n notice) (notice, offerResult) {
 	if ns == nil {
-		return n
+		return n, offerNoCart
 	}
 	ns.mu.Lock()
 	defer ns.mu.Unlock()
-	return ns.pushLocked(n, ns.now())
+	now := ns.now()
+	return ns.offerLocked(n, now.Add(ns.ttl), "", now)
+}
+
+type offerResult int
+
+const (
+	offerAccepted offerResult = iota // in the ring
+	offerPending                     // waiting out minGap
+	offerStale
+	offerNoCart
+	offerDeduped
+)
+
+func (r offerResult) String() string {
+	return [...]string{"accepted", "pending (rate limit)", "dropped: stale", "dropped: no cart polling", "deduped"}[r]
+}
+
+// offer is the delivery gate every notice passes: drop it if it has expired or no cart is polling, or if its
+// dedupe key was seen within that notice's life; then put it in the ring, or, within minGap of the last one,
+// hold it as the pending notice (replacing any older pending one) until the gap is over.
+func (ns *notices) offer(n notice, exp time.Time, key string) (notice, offerResult) {
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	return ns.offerLocked(n, exp, key, ns.now())
+}
+
+func (ns *notices) offerLocked(n notice, exp time.Time, key string, now time.Time) (notice, offerResult) {
+	ns.promoteLocked(now)
+	if !now.Before(exp) {
+		ns.stats.DroppedStale++
+		return n, offerStale
+	}
+	if !ns.cartLiveLocked(now) {
+		ns.stats.DroppedNoCart++
+		return n, offerNoCart
+	}
+	for k, until := range ns.dedupe {
+		if !now.Before(until) {
+			delete(ns.dedupe, k)
+		}
+	}
+	if key != "" {
+		if _, dup := ns.dedupe[key]; dup {
+			ns.stats.Deduped++
+			return n, offerDeduped
+		}
+		ns.dedupe[key] = exp
+	}
+	n.exp = exp
+	if ns.pending != nil || (!ns.lastOut.IsZero() && now.Sub(ns.lastOut) < ns.minGap) {
+		if ns.pending != nil {
+			ns.stats.Superseded++
+			log.Printf("notice: %q superseded by a newer one", strings.TrimSpace(string(ns.pending.lines[0][:])))
+		}
+		ns.pending = &n
+		return n, offerPending
+	}
+	return ns.pushLocked(n, now), offerAccepted
+}
+
+func (ns *notices) cartLiveLocked(now time.Time) bool {
+	return !ns.lastPoll.IsZero() && now.Sub(ns.lastPoll) <= ns.live
+}
+
+// promoteLocked moves the pending notice into the ring once minGap is over, if it is still live and a cart
+// still polls.
+func (ns *notices) promoteLocked(now time.Time) {
+	p := ns.pending
+	if p == nil || now.Sub(ns.lastOut) < ns.minGap {
+		return
+	}
+	ns.pending = nil
+	switch {
+	case !now.Before(p.exp):
+		ns.stats.DroppedStale++
+		log.Printf("notice: %q expired waiting out the rate limit", strings.TrimSpace(string(p.lines[0][:])))
+	case !ns.cartLiveLocked(now):
+		ns.stats.DroppedNoCart++
+	default:
+		n := ns.pushLocked(*p, now)
+		log.Printf("notice %d (after the rate limit): %s", n.id, n.text())
+	}
 }
 
 func (ns *notices) pushLocked(n notice, now time.Time) notice {
@@ -187,19 +318,43 @@ func (ns *notices) pushLocked(n notice, now time.Time) notice {
 		ns.next = 1
 	}
 	n.id, n.at = ns.next, now
+	if n.exp.IsZero() {
+		n.exp = now.Add(ns.ttl)
+	}
 	ns.ring = append(ns.ring, n)
 	if len(ns.ring) > noticeKeep {
 		ns.ring = ns.ring[len(ns.ring)-noticeKeep:]
 	}
+	ns.lastOut = now
+	ns.stats.Accepted++
 	return n
 }
 
+// polled records a cart's frame or track request: notices are only let in while one polls.
+func (ns *notices) polled() {
+	if ns == nil {
+		return
+	}
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	ns.lastPoll = ns.now()
+	ns.promoteLocked(ns.lastPoll)
+}
+
+func (ns *notices) statsSnapshot() noticeStats {
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	return ns.stats
+}
+
 // waiting reports whether a notice newer than the request's n= is live (the AR_H_NOTICE / AR_K_NOTICE flag).
+// Every frame and track request calls it, which is how the relay knows a cart is on.
 // A nil ring (tests) or a missing n= never waits.
 func (ns *notices) waiting(r *http.Request) bool {
 	if ns == nil {
 		return false
 	}
+	ns.polled()
 	id, err := strconv.ParseUint(r.URL.Query().Get("n"), 10, 16)
 	if err != nil {
 		return false
@@ -220,6 +375,14 @@ func noticeHTTP(ns *notices) http.HandlerFunc {
 			return
 		}
 		n, _ := ns.after(uint16(id))
+		if n.id != 0 {
+			ns.mu.Lock()
+			if ns.served == 0 || int16(n.id-ns.served) > 0 {
+				ns.served = n.id
+				ns.stats.Delivered++
+			}
+			ns.mu.Unlock()
+		}
 		writeBinary(w, n.encode())
 		log.Printf("%s %s -> notice %d", r.RemoteAddr, r.URL.RequestURI(), n.id)
 	}
@@ -234,8 +397,9 @@ func (ns *notices) after(id uint16) (notice, bool) {
 	ns.mu.Lock()
 	defer ns.mu.Unlock()
 	now := ns.now()
+	ns.promoteLocked(now)
 	for _, n := range ns.ring {
-		if now.Sub(n.at) <= ns.ttl && (id == 0 || int16(n.id-id) > 0) {
+		if now.Before(n.exp) && (id == 0 || int16(n.id-id) > 0) {
 			return n, true
 		}
 	}
@@ -301,7 +465,7 @@ var noticeHeadlines = []string{"OVERHEAD!", "LOOK UP!", "INCOMING!", "FLYBY!"}
 //	SOUTHWEST   B738
 //	BNA > MDW  1,800FT 160KT
 func composeNotice(f atcFlight, ac *upstreamAC) notice {
-	n := notice{secs: noticeSecs}
+	n := notice{secs: noticeSecs, kind: nkAircraft, chime: ncFlyover}
 	cs := known(f.Number)
 	if ac != nil {
 		n.flags |= nICAO

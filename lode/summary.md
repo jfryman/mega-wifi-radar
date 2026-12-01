@@ -18,7 +18,9 @@ panel with tabs (traffic in four orders, the logbook; [ui/traffic-list.md](ui/tr
 Voxel Space drawn by the 68000 straight into VRAM from a relay terrain patch and live track
 ([ui/cockpit.md](ui/cockpit.md); low down it keeps one close-up scale and draws the runways; recorded arrivals
 replay through the relay for testing on the cart, `make replay`, [relay/recordings.md](relay/recordings.md)), **flyover notices**: a box popping open over the scope (and an FM chime, with a KBNA easter egg) when a plane passes over the
-owner's house, from the owner's `atc-mqtt` feed via the relay's MQTT subscription ([ui/notices.md](ui/notices.md)), **weather**: NEXRAD rain
+owner's house, from the owner's `atc-mqtt` feed via the relay's MQTT subscription, and **notices from anything** (doorbell, info,
+alert; each with its own icon, colour and chime) published as `radar/notice` JSON v1, delivered live only: never
+queued for a cart that's off ([ui/notices.md](ui/notices.md)), **weather**: NEXRAD rain
 as STARS-style stippled cells under the traffic, sampled by the relay from the Iowa Environmental Mesonet ([ui/weather.md](ui/weather.md)), a **video map** of the
 runways in view and the home airport's extended centrelines ([ui/video-maps.md](ui/video-maps.md)), a **spotter's
 logbook** the relay keeps all day in SQLite, shown as the panel's LOGBOOK tab ([ui/logbook.md](ui/logbook.md),
