@@ -3,7 +3,7 @@ MD      := scripts/md
 FLASHKIT:= scripts/flashkit
 SGDKMK  := make -f /sgdk/makefile.gen
 
-.PHONY: all release debug clean image flash esp-flash sim sim-run relay-image relay-run relay-start relay-stop replay record mqtt-start mqtt-stop mqtt-pub print print-shots splash-art contract contract-lock fake-feed spike-voxel spike-voxel-run spike-voxel-flash
+.PHONY: all release debug clean image flash esp-flash sim sim-run relay-image relay-run relay-start relay-stop web-test web-run replay record mqtt-start mqtt-stop mqtt-pub print print-shots splash-art contract contract-lock fake-feed spike-voxel spike-voxel-run spike-voxel-flash
 
 all: release
 
@@ -89,6 +89,16 @@ relay-start:
 
 relay-stop:
 	scripts/relay stop
+
+# Web client (web/, lode/web/web-client.md): its tests hold it to src/arframe.h and src/theme.c; web-run serves it
+# from the working tree against a relay (default: the dev relay of `make relay-start`). WEB_ANY_HOME=true lets the
+# page pick other airports: only against a dev relay, each one becomes a logbook home there.
+RELAY_URL ?= http://localhost:8080
+web-test:
+	cd web && go vet ./... && go test -count=1 ./... && node --test test/
+
+web-run:
+	cd web && WEB_STATIC=static RELAY_URL=$(RELAY_URL) go run . -listen :8081
 
 # Recorded traffic on demand for the real cart (lode/relay/recordings.md): the relay serves a recording as if it
 # were live, looping, in place of the dev relay (make relay-start brings that back). REPLAY_ARGS="-sky night".

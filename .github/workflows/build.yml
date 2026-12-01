@@ -1,4 +1,5 @@
-# Builds the cart + emulator ROMs, the relay image and relay binaries; publishes a release on v* tags.
+# Builds the cart + emulator ROMs, the relay image and relay binaries, and the web client's image; publishes a
+# release on v* tags.
 # The SGDK build image is cached in GHCR under the same content hash scripts/md uses.
 name: build
 
@@ -15,6 +16,7 @@ permissions:
 env:
   SDK_IMAGE: ghcr.io/${{ github.repository_owner }}/mega-wifi-radar-sgdk
   RELAY_IMAGE: ghcr.io/${{ github.repository_owner }}/mega-wifi-radar-relay
+  WEB_IMAGE: ghcr.io/${{ github.repository_owner }}/mega-wifi-radar-web
   PUSH: ${{ github.event_name != 'pull_request' }}
   CTR: docker
 
@@ -138,6 +140,66 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # The web client (web/): its tests hold it to src/arframe.h and src/theme.c like the relay's contract test,
+  # so they run from the checkout; the image build (context web/) runs the server's Go tests again.
+  web:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # git describe is the client's version (its cache validator)
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: web/go.mod
+          cache: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Vet and test
+        run: |
+          (cd web && go vet ./... && go test ./...)
+          (cd web && node --test test/)
+          for f in web/static/js/*.js; do node --check "$f"; done
+
+      - name: Version
+        id: ver
+        run: echo "version=$(git describe --tags --always)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: env.PUSH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.WEB_IMAGE }}
+          tags: |
+            type=edge,branch=main
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=ref,event=pr
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: web
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.ver.outputs.version }}
+
   print:
     runs-on: ubuntu-latest
     steps:
@@ -165,7 +227,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [rom, relay, print]
+    needs: [rom, relay, web, print]
     runs-on: ubuntu-latest
     permissions:
       contents: write

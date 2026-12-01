@@ -1,5 +1,11 @@
 ## 0.7.2 (Unreleased)
 
+FEATURES:
+
+- web: a browser client (`web/`, image `ghcr.io/jfryman/mega-wifi-radar-web`): the radar, side panel and logbook,
+  detail pop-up, notices with chimes, cockpit view, weather, video map and ambient/kiosk mode, from the same relay
+  and contract. Relay and cart unchanged.
+
 ## 0.7.1 (November 30, 2026)
 
 BUG FIXES:

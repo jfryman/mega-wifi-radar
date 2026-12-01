@@ -1,0 +1,128 @@
+/* MegaWiFi Radar, web client. The scope and cockpit are WebGL (#gl); text is DOM on top, coloured from the
+   current theme through the custom properties main.js sets (--hi, --low, --mid, --emerg, --bg, --ring, --sel). */
+:root {
+  --mono: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, monospace;
+  --hi: #eee; --low: #0e0; --mid: #0ee; --emerg: #e22; --bg: #000; --ring: #040; --sel: #ea0; --dim: #777;
+  --glass: rgba(0, 0, 0, 0.82);
+  --u: clamp(11px, 1.55vh, 22px);            /* one text row's font size: 1080p -> ~17px */
+  --glow: 0 0 0.55em;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+body { font: 600 var(--u)/1.32 var(--mono); color: var(--hi); -webkit-font-smoothing: antialiased; user-select: none; }
+body.kiosk, body.kiosk * { cursor: none !important; }
+body.light { --glass: color-mix(in srgb, var(--bg) 88%, #000); --glow: 0 0 0; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#overlay { pointer-events: none; }
+body.cockpit #overlay, body.cockpit #panel, body.cockpit #popup, body.cockpit #notice, body.cockpit #hint { display: none; }
+
+.hi { color: var(--hi); } .low { color: var(--low); } .mid { color: var(--mid); } .emerg { color: var(--emerg); }
+.dim { color: var(--dim); }
+#panel, #popup, #notice, #hud, #setup { text-shadow: var(--glow) currentColor; }
+#p-rows, #p-tab, #popup, #notice > div, #setup .opt, .h-top, .h-foot, .h-strip b { white-space: pre; }
+body.q0 #panel, body.q0 #popup, body.q0 #notice, body.q0 #hud, body.q0 #setup { text-shadow: none; }
+
+/* ---------------------------------------------------------------- side panel */
+#panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: clamp(15em, 23vw, 24em);
+  padding: 1.6em 1.6em 1.4em 1.2em; display: flex; flex-direction: column;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--bg) 70%, #000) 12%);
+  border-left: 1px solid color-mix(in srgb, var(--ring) 70%, transparent);
+}
+.p-head { margin-bottom: 0.9em; }
+.big { font-size: 1.9em; line-height: 1.1; letter-spacing: 0.06em; }
+#p-net.bad { color: var(--emerg); } #p-net.auto { color: var(--mid); }
+.tabhead { color: var(--mid); display: flex; justify-content: space-between; border-bottom: 1px solid var(--ring);
+  padding-bottom: 0.25em; margin-bottom: 0.25em; }
+.tabhead .pips { letter-spacing: 0.15em; color: var(--dim); } .tabhead .pips b { color: var(--mid); font-weight: 600; }
+#p-rows { flex: 1 1 0; min-height: 0; overflow: hidden; }
+.row { display: flex; gap: 1ch; padding: 0 0.3ch; cursor: pointer; border-radius: 2px; }
+.row > span:first-child { flex: 1 1 auto; overflow: hidden; }
+.row.sel { color: var(--mid); background: color-mix(in srgb, var(--mid) 16%, transparent); }
+.row.emerg { color: var(--emerg); }
+.row .t { color: var(--dim); } .row.sel .t { color: inherit; opacity: 0.75; }
+.row.head { color: var(--low); cursor: default; }
+.rule { border-top: 1px solid var(--ring); margin: 0.5em 0; }
+#p-modes { color: var(--low); display: flex; justify-content: space-between; }
+
+/* ---------------------------------------------------------------- detail pop-up and logbook page */
+#popup {
+  position: fixed; z-index: 3; padding: 1.3em 1.8em; background: var(--glass); min-width: 30em;
+  border: 2px solid var(--low); border-radius: 0.7em;
+  box-shadow: 0 0 2.2em color-mix(in srgb, var(--low) 35%, transparent), inset 0 0 3em rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%); animation: open 0.16s ease-out;
+}
+@supports (backdrop-filter: blur(2px)) { body.q2 #popup { backdrop-filter: blur(5px) saturate(1.2); } }
+#popup .title { font-size: 1.6em; display: flex; justify-content: space-between; gap: 3ch; color: var(--mid); }
+#popup .title.emerg { color: var(--emerg); }
+#popup .sep { border-top: 1px solid var(--low); margin: 0.45em 0 0.6em; opacity: 0.7; }
+#popup .kv { display: grid; grid-template-columns: 12ch 1fr; }
+#popup .kv label { color: var(--low); }
+#popup .gap { height: 0.75em; }
+#popup .foot { color: var(--low); display: flex; justify-content: space-between; margin-top: 0.9em; gap: 3ch; }
+#popup table { border-collapse: collapse; } #popup td { padding: 0 1.5ch 0 0; }
+@keyframes open { from { opacity: 0; transform: translate(-50%, -50%) scale(0.92); } }
+
+/* ---------------------------------------------------------------- notice box: grows open, as on the cart */
+#notice {
+  position: fixed; z-index: 2; padding: 0.85em 1.4em 0.7em; background: var(--glass); width: 31ch; font-size: 1.25em;
+  border: 2px solid var(--low); border-radius: 0.9em; transform: translate(-50%, -50%);
+  box-shadow: 0 0 2em color-mix(in srgb, var(--low) 40%, transparent);
+  animation: grow 0.14s steps(4, end);
+}
+#notice.shut { animation: shrink 0.14s steps(4, end) forwards; }
+#notice.alert { border-color: var(--emerg); box-shadow: 0 0 2.4em color-mix(in srgb, var(--emerg) 55%, transparent); }
+#notice .n-title { color: var(--mid); display: flex; gap: 1ch; align-items: center; }
+#notice.k1 .n-title { color: var(--hi); } #notice.k2 .n-title { color: var(--low); }
+#notice.k3 .n-title, #notice.emerg .n-title { color: var(--emerg); }
+#notice.blink .n-title { animation: blink 0.5s steps(1) infinite; }
+#notice .n-hint { color: var(--low); margin-top: 0.9em; display: flex; justify-content: space-between; font-size: 0.8em; }
+#n-icon svg { height: 1.05em; width: 1.05em; display: block; fill: currentColor; }
+@keyframes grow { from { clip-path: inset(40% 42% 40% 42% round 0.9em); } to { clip-path: inset(0 round 0.9em); } }
+@keyframes shrink { to { clip-path: inset(40% 42% 40% 42% round 0.9em); opacity: 0; } }
+@keyframes blink { 50% { color: var(--hi); } }
+
+/* ---------------------------------------------------------------- cockpit HUD */
+#hud { position: fixed; inset: 0; pointer-events: none; --c: #5fe3ff; --w: #f2f6f8; --a: #ffb030; color: var(--w);
+  display: flex; flex-direction: column; justify-content: space-between; padding: 2.2em 3em 1.6em; font-size: 1.12em;
+  text-shadow: 0 0 0.5em rgba(95, 227, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.9); }
+.h-top { display: flex; gap: 3ch; align-items: baseline; }
+#h-cs { font-size: 2em; color: var(--c); letter-spacing: 0.05em; } #h-cs.emerg { color: var(--a); }
+#h-status { margin-left: auto; color: var(--c); font-size: 1.3em; } #h-status.note { color: var(--a); }
+.h-strip { display: flex; gap: 0; align-self: center; background: linear-gradient(rgba(0, 12, 20, 0.5), rgba(0, 12, 20, 0.72));
+  border-top: 2px solid var(--c); border-radius: 0 0 0.8em 0.8em; padding: 0.5em 1.2em 0.6em; margin-top: auto; margin-bottom: 0.8em; }
+.h-strip > div { display: flex; flex-direction: column; align-items: flex-end; min-width: 9ch; padding: 0 1.4ch; }
+.h-strip > div.wide { min-width: 22ch; border-left: 1px solid rgba(95, 227, 255, 0.4); }
+.h-strip label { color: var(--c); font-size: 0.8em; } .h-strip b { font-size: 1.55em; font-weight: 600; }
+.h-foot { display: flex; justify-content: space-between; color: var(--c); font-size: 0.8em; gap: 2ch; }
+#h-credit { color: rgba(242, 246, 248, 0.75); overflow: hidden; flex: 1; text-align: center; }
+#h-credit.ticker { color: var(--a); font-size: 1.3em; text-align: left; }
+
+/* ---------------------------------------------------------------- setup, hints, toast */
+#setup { position: fixed; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--glass);
+  border: 2px solid var(--mid); border-radius: 0.8em; padding: 1.4em 2em; min-width: 44ch; max-height: 94vh; overflow: auto;
+  box-shadow: 0 0 3em rgba(0, 0, 0, 0.8); }
+#setup h1 { font: inherit; font-size: 1.5em; margin: 0 0 0.6em; color: var(--mid); }
+#setup .opt { display: grid; grid-template-columns: 11ch 1fr; padding: 0.1em 0.5ch; cursor: pointer; border-radius: 3px; }
+#setup .opt label { color: var(--low); cursor: pointer; } #setup .opt.cur { background: color-mix(in srgb, var(--mid) 18%, transparent); }
+#setup .opt.cur b::before { content: "\25C0  "; color: var(--dim); } #setup .opt.cur b::after { content: "  \25B6"; color: var(--dim); }
+#setup b { font-weight: 600; } #setup .err { color: var(--emerg); }
+#setup input { font: inherit; color: var(--hi); background: #111; border: 1px solid var(--low); width: 7ch; padding: 0 0.5ch;
+  text-transform: uppercase; outline: none; }
+#setup .keys { margin-top: 1em; color: var(--dim); font-size: 0.82em; border-top: 1px solid var(--ring); padding-top: 0.8em;
+  display: grid; grid-template-columns: 14ch 1fr; gap: 0 1ch; }
+#setup .keys span:nth-child(odd) { color: var(--low); }
+#hint { position: fixed; left: 1.2em; bottom: 0.8em; color: var(--dim); font-size: 0.72em; opacity: 0.8; pointer-events: none; white-space: pre; }
+body.kiosk #hint { display: none; }
+#toast { position: fixed; left: 50%; top: 8%; transform: translateX(-50%); z-index: 6; background: var(--glass);
+  border: 1px solid var(--mid); color: var(--mid); padding: 0.4em 1.2em; border-radius: 0.5em; }
+#fatal { position: fixed; inset: 0; z-index: 9; background: #000; color: #e44; padding: 3em; white-space: pre-wrap; }
+
+/* a tall, narrow window (a phone held upright): the panel goes under the scope */
+@media (max-aspect-ratio: 1/1) {
+  #panel { top: auto; left: 0; width: auto; height: 42vh; border-left: 0; border-top: 1px solid var(--ring);
+    background: color-mix(in srgb, var(--bg) 70%, #000); padding: 0.8em 1.2em; }
+  .big { font-size: 1.3em; } .p-head { display: flex; flex-wrap: wrap; gap: 0 2ch; align-items: baseline; margin-bottom: 0.3em; }
+  #popup { min-width: 0; max-width: 96vw; font-size: 0.85em; }
+}
