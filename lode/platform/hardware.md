@@ -43,5 +43,11 @@ the FlashKit or isn't seated. `Device is not detected: … Value does not fall w
 (even for `info`) means the FlashKit's MCU is wedged while its USB-serial chip still enumerates; **unplug and
 replug its USB** (seen 2026-10-28 and 2026-11-02, both times after the cart went back and forth to the console; nothing on the host held the port).
 Device nodes: FlashKit = `/dev/cu.usbserial-*` / `/dev/ttyUSB*`; ESP32 = `/dev/cu.usbmodem*` / `/dev/ttyACM*`.
+Flashing from nexus-core (owner's desktop, where the FlashKit is plugged in; used for v0.7.0 on 2026-12-01): FTDI FT232
+`0403:6001` at `/dev/ttyUSB0` (root:dialout; the `pip` user isn't in dialout, so sudo). Steps: download
+`mega-wifi-radar-vX.Y.Z.bin` + `SHA256SUMS` from the release, `sha256sum -c`, then
+`sudo .tools/flashkit-md-1.12.0/flashkit-md --port /dev/ttyUSB0 write-rom <bin>` (fetch the tool first with
+`FLASHKIT_FETCH=1 scripts/flashkit --help`); the write ends with a verify pass whose SHA-1/MD5 must match the file.
+`info` is a safe read-only probe beforehand. Then the owner cold-boots the console and checks the version on screen.
 
 Related: [sgdk-megawifi.md](sgdk-megawifi.md), [firmware.md](firmware.md).
