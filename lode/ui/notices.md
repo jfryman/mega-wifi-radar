@@ -34,7 +34,8 @@ extra poll. Shipped in 0.4.0.
   `flyover|doorbell|soft|alert|none`. homeatc's per-output templates will feed the radar through it (a "radar"
   output), like the Vestaboards; `atc/status` stays on until then (`RELAY_ATC_NOTICES=false` turns it off).
 - **Live only** (owner: "if the genesis is off, then it's fine if it misses alerts. We only send alerts when it's
-  on"): the relay takes a notice only while a cart polled in the last `-notice-cart-live` (10 s), drops it at
+  on"): the relay takes a notice only while a cart polled in the last `-notice-cart-live` (10 s) (a poll = a frame or track
+  request with `n=`; other frame clients such as the Pixoo omit it and don't count, since 0.7.1), drops it at
   `ts + ttl_seconds` (default 30 s), never queues for an absent cart, never replays on reconnect, drops retained
   messages, dedupes by `dedupe_key` within the ttl, and lets at most one through per `-notice-min-gap` (5 s; the
   newest waiting one wins). The gate applies to every source: radar/notice, atc flyovers, logbook rare sightings.

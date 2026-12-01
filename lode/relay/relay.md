@@ -108,7 +108,8 @@ empty variables count as unset. For containers and the planned cluster deploymen
 `mqttRouter` sends each PUBLISH to its handler by `topicMatch` (+/# wildcards). A SUBACK refusing one topic (an ACL
 without it) is logged and the session carries on with the other; only all refused ends it. Every notice, whatever its source,
 goes through `notices.offer` (the gate: stale → no cart → dedupe → rate/pending), and `waiting()` (every frame and
-track request) records the cart poll (`polled`) and promotes a pending notice. Flags: `-notice-cart-live` (10 s,
+track request) records the cart poll (`polled`) only when the request carries `n=` (the cart always does; the Pixoo's
+radar screen, also a `/v1/frame` client, doesn't, so it never makes the relay think a Genesis is on) and promotes a pending notice. Flags: `-notice-cart-live` (10 s,
 `RELAY_NOTICE_CART_LIVE`), `-notice-min-gap` (5 s, `RELAY_NOTICE_MIN_GAP`). `GET /v1/stats` serves the counters.
 The JSON v1 contract and the decisions: [../ui/notices.md](../ui/notices.md); user doc `docs/notices.md`.
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -164,5 +165,19 @@ func TestThousands(t *testing.T) {
 		if got := thousands(v); got != want {
 			t.Errorf("%d: %q", v, got)
 		}
+	}
+}
+
+// Only requests with n= count as a cart polling: a frame client without it (the Pixoo) must not open the
+// live-only gate for a Genesis that's off.
+func TestPollWithoutNoticeIDIsNotACart(t *testing.T) {
+	ns := newNotices(nil, 30*time.Second)
+	ns.waiting(httptest.NewRequest("GET", "/v1/frame?lat=1&lon=1&v=9", nil))
+	if !ns.lastPoll.IsZero() {
+		t.Fatal("a frame request without n= counted as a cart")
+	}
+	ns.waiting(httptest.NewRequest("GET", "/v1/frame?lat=1&lon=1&n=0&v=9", nil))
+	if ns.lastPoll.IsZero() {
+		t.Fatal("a cart's frame request (n=0) didn't count")
 	}
 }
