@@ -5,6 +5,8 @@ FEATURES:
 - web: a browser client (`web/`, image `ghcr.io/jfryman/mega-wifi-radar-web`): the radar, side panel and logbook,
   detail pop-up, notices with chimes, cockpit view, weather, video map and ambient/kiosk mode, from the same relay
   and contract. Relay and cart unchanged.
+- relay: `MQTT_BAO_ROLE` logs in to OpenBao (Kubernetes service-account token) and uses a fresh identity token as
+  the MQTT password for every session, for brokers that authenticate with short-lived tokens (EMQX JWT). Off by default.
 
 ## 0.7.1 (November 30, 2026)
 

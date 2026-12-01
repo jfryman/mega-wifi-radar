@@ -99,6 +99,10 @@ empty variables count as unset. For containers and the planned cluster deploymen
 - The MQTT names are **atc-mqtt's own** (`MQTT_BROKER_HOST/PORT/USERNAME/PASSWORD`), so one secret serves both.
 - `MQTT_PASSWORD` is **env only**: a flag would show in `ps`. `scripts/relay` passes variables as `-e NAME` (names
   only) for the same reason.
+- `MQTT_BAO_ROLE` (bao.go): the house's EMQX bus takes a core OpenBao identity token (1 h) as the password and drops
+  the session at its expiry, so `mqttSession` fetches one per session (login with the pod's projected SA token, then
+  `identity/oidc/token/<role>`; the login token is revoked). Clean session stays on: the hourly reconnect takes ~1 s
+  and notices carry a ttl anyway. infra/argocd-ox lode `cluster/mqtt-bus.md`.
 - The script's own `RELAY_PORT`, `RELAY_IMAGE`, `RELAY_MDNS` aren't passed in (the container always runs
   `-mdns=false`; the script's `RELAY_MDNS=0` skips the *host* advertisement).
 

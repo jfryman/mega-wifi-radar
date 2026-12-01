@@ -40,6 +40,7 @@ type mqttConfig struct {
 	noticeTopic      string // radar/notice JSON v1 ("": not subscribed)
 	clear            bool   // after a retained message on topic, publish an empty retained one to clear it
 	keepalive        time.Duration
+	bao              *baoMQTT // non-nil: user + a fresh OpenBao identity token per session (bao.go)
 }
 
 // topics lists what the session subscribes to.
@@ -109,6 +110,13 @@ func runMQTT(ctx context.Context, cfg mqttConfig, handle func(mqttMessage)) {
 
 // mqttSession runs one connection. connected reports whether the broker accepted it.
 func mqttSession(ctx context.Context, cfg mqttConfig, handle func(mqttMessage)) (connected bool, err error) {
+	if cfg.bao != nil { // the house bus: fresh token every session (it drops us when the last one expires)
+		pass, err := cfg.bao.password(ctx)
+		if err != nil {
+			return false, fmt.Errorf("mqtt token: %w", err)
+		}
+		cfg.user, cfg.pass = cfg.bao.user, pass
+	}
 	d := net.Dialer{Timeout: 10 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", cfg.addr())
 	if err != nil {

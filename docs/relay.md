@@ -82,6 +82,7 @@ as the `atc-mqtt` service, so both can share one secret or config map.
 | `-mqtt-host` | `MQTT_BROKER_HOST` | (off) | MQTT broker for flyover notices; empty turns them off |
 | `-mqtt-port` | `MQTT_BROKER_PORT` | `1883` | |
 | `-mqtt-user` | `MQTT_USERNAME` | | Password: `MQTT_PASSWORD` only (never a flag, so it can't show in `ps`) |
+| | `MQTT_BAO_ROLE` | | Token brokers: log in to OpenBao/Vault (`MQTT_BAO_ADDR`, `MQTT_BAO_AUTH_MOUNT` default `jwt-k8s-ox`, service-account token at `MQTT_BAO_JWT_FILE`) and use the identity token `identity/oidc/token/<role>` as the password, fetched fresh each session. User: `MQTT_BAO_USERNAME`, default the role without `mqtt-`. Replaces `-mqtt-user`/`MQTT_PASSWORD` |
 | `-mqtt-topic` | `MQTT_TOPIC` | `atc/status` | The topic `atc-mqtt` publishes flights to |
 | `-mqtt-clear` | `MQTT_CLEAR` | `false` | After a *retained* message, publish an empty retained one to clear the topic |
 | `-mqtt-client-id` | `MQTT_CLIENT_ID` | `mwradar-relay-<random>` | Unique per process; the relay always uses a clean session |
