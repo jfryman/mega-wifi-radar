@@ -1,5 +1,11 @@
 ## 0.7.1 (Unreleased)
 
+BUG FIXES:
+
+- relay: only frame and track requests that carry `n=` (the notice id, which the cart always sends) count as a cart
+  polling. Another `/v1/frame` client, such as a Pixoo radar screen, no longer lets notices through while the
+  Genesis is off. Contract unchanged (v9): a 0.7.0 cart works with a 0.7.1 relay.
+
 ## 0.7.0 (November 30, 2026)
 
 BACKWARDS INCOMPATIBILITIES:

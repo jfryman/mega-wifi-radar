@@ -348,17 +348,18 @@ func (ns *notices) statsSnapshot() noticeStats {
 }
 
 // waiting reports whether a notice newer than the request's n= is live (the AR_H_NOTICE / AR_K_NOTICE flag).
-// Every frame and track request calls it, which is how the relay knows a cart is on.
+// Every frame and track request calls it. A request carrying n= is how the relay knows a cart is on: the cart
+// always sends it, while other frame clients (the Pixoo's radar screen) leave it out and so never count.
 // A nil ring (tests) or a missing n= never waits.
 func (ns *notices) waiting(r *http.Request) bool {
 	if ns == nil {
 		return false
 	}
-	ns.polled()
 	id, err := strconv.ParseUint(r.URL.Query().Get("n"), 10, 16)
 	if err != nil {
 		return false
 	}
+	ns.polled()
 	_, ok := ns.after(uint16(id))
 	return ok
 }

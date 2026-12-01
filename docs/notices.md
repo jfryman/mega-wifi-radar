@@ -122,7 +122,7 @@ disappears. A cartridge switched on later never sees it.
 |---|---|---|---|
 | `RADAR_NOTICE_TOPIC` | `-notice-topic` | `radar/notice` | The topic to read; `off` (or the flag set empty) turns it off. MQTT wildcards work |
 | `RELAY_ATC_NOTICES` | `-atc-notices` | `true` | Also read atc-mqtt flyovers on `MQTT_TOPIC` (`atc/status`); `false` once flyovers come through `radar/notice` |
-| `RELAY_NOTICE_CART_LIVE` | `-notice-cart-live` | `10s` | A cartridge counts as on if it polled this recently |
+| `RELAY_NOTICE_CART_LIVE` | `-notice-cart-live` | `10s` | A cartridge counts as on if it polled this recently (a frame or track request with `n=`; other clients leave `n=` out) |
 | `RELAY_NOTICE_MIN_GAP` | `-notice-min-gap` | `5s` | At most one notice per this |
 
 The broker settings (`MQTT_BROKER_HOST`, `MQTT_USERNAME`, `MQTT_PASSWORD`...) are shared with flyovers
