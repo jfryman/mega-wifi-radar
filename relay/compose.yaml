@@ -10,10 +10,13 @@ services:
     network_mode: host
     environment:
       RELAY_DB: /data/relay.db      # the logbook, kept across restarts and upgrades
-      # Flyover notices from an atc-mqtt feed (docs/flyover.md):
+      # Notices over MQTT: flyovers from an atc-mqtt feed (docs/flyover.md) and radar/notice JSON v1
+      # from anything else (docs/notices.md):
       # MQTT_BROKER_HOST: broker.example.lan
       # MQTT_USERNAME: mwradar
       # MQTT_PASSWORD: secret
+      # RADAR_NOTICE_TOPIC: radar/notice   # off: don't read it
+      # RELAY_ATC_NOTICES: "false"         # stop reading atc/status
     volumes:
       - mwradar-data:/data
 

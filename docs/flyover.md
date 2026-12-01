@@ -36,6 +36,7 @@ over the default.
 | `MQTT_CLEAR` | `-mqtt-clear` | `false` | Clear a *retained* message after reading it (below) |
 | `MQTT_CLIENT_ID` | `-mqtt-client-id` | `mwradar-relay-<random>` | Must be unique on the broker |
 | `RELAY_NOTICE_TTL` | `-notice-ttl` | `30s` | How long a notice waits for a cartridge to pick it up |
+| `RELAY_ATC_NOTICES` | `-atc-notices` | `true` | `false` stops reading `MQTT_TOPIC` (e.g. once your publisher sends [`radar/notice`](notices.md) instead) |
 
 ### Docker (Linux, Raspberry Pi)
 
@@ -141,10 +142,12 @@ any `tracked_flights` are ignored: only planes entering make notices.
 
 ### Timing
 
-A notice waits on the relay for `RELAY_NOTICE_TTL` (30 s). A cartridge on the radar picks it up at its next
-poll (within one sweep, about 4 s) and shows it for 15 s; in the cockpit view, within 2 s. If no cartridge
-is on in that time, the notice is gone: nothing piles up. The relay keeps the newest 4. Several planes at
-once come through one per poll, each replacing the one before it.
+Notices are **live only**. A flyover that arrives while no cartridge is polling the relay (none in the last
+10 s) is dropped on the spot; one that arrives while a cartridge is on waits on the relay for
+`RELAY_NOTICE_TTL` (30 s). A cartridge on the radar picks it up at its next poll (within one sweep, about 4 s)
+and shows it for 15 s; in the cockpit view, within 2 s. Nothing piles up and nothing is replayed when a
+cartridge comes on. At most one notice is let through every 5 s (a newer one replaces one waiting its turn).
+The full rules, shared with every other notice: [notices.md](notices.md#delivery-rules).
 
 ### Retained messages
 
@@ -166,16 +169,17 @@ mosquitto_pub -h broker.home.lan -u radar -P change-me -q 1 -t atc/status -m \
 The relay's log (`docker logs mwradar-relay`, or `scripts/relay logs`) should show:
 
 ```
-mqtt: broker.home.lan:1883, topic "atc/status", user "radar", client mwradar-relay-3f9a1c2e
+mqtt: broker.home.lan:1883, topics ["atc/status" "radar/notice"] (atc-mqtt "atc/status", radar notices "radar/notice"), user "radar", client mwradar-relay-3f9a1c2e
 mqtt: broker.home.lan:1883: subscribed to "atc/status" (QoS 1)
-notice 23654 (no match): LOOK UP!   SWA1234        |SOUTHWEST   B738          |BNA > MDW  1,800FT 160KT
+mqtt: broker.home.lan:1883: subscribed to "radar/notice" (QoS 1)
+notice 23654 (no match, accepted): LOOK UP!   SWA1234        |SOUTHWEST   B738          |BNA > MDW  1,800FT 160KT
 ```
 
 `(icao a1b2c3)` instead of `(no match)` means the plane was found on the radar. With a cartridge on,
 the notice appears within a sweep. You can also ask the relay directly, as the cartridge does:
 
 ```sh
-curl -s 'http://localhost:8080/v1/notice?after=0&v=8' | xxd
+curl -s 'http://localhost:8080/v1/notice?after=0&v=9' | xxd
 ```
 
 ### When it doesn't work
@@ -190,6 +194,7 @@ curl -s 'http://localhost:8080/v1/notice?after=0&v=8' | xxd
 | `notice: SWA1234 reported 3m10s ago: dropped` | The flight's `timestamp` is older than 90 s: a clock or time-zone problem on the publisher, or a backlog |
 | `mqtt: atc/status: atc-mqtt reports: ...` | The message carried an `error` field and was skipped |
 | `mqtt: atc/status: invalid character ...` | Not valid JSON |
+| `notice 0 (..., dropped: no cart polling)` | No cartridge was on: notices are live only ([notices.md](notices.md#delivery-rules)) |
 | `notice` lines, but nothing on screen | The cartridge isn't polling this relay, or not within 30 s; check its panel says `NET OK`, and that it's the same release as the relay |
 
 No chime? Setup's **SOUND** row may be OFF.

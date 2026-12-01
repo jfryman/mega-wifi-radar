@@ -31,7 +31,7 @@
   - [detail-popup.md](ui/detail-popup.md) - tap-C detail pop-up: rows, /v1/detail fetches, window plane + opaque font
   - [cockpit.md](ui/cockpit.md) - cockpit mode: /v1/terrain + /v1/track, approach scale + runways, real sky, Voxel Space into VRAM (column-step lesson), overlay RAM, camera + ground clamp, HUD
   - [config-screen.md](ui/config-screen.md) - setup screen, keyboard, settings persistence (MWR3, spare bytes, migration, saves from the radar), airports
-  - [notices.md](ui/notices.md) - flyover notices + the emergency alert: n= flag + /v1/notice, radar box (plane A, grows open), cockpit ticker, FM chime (KBNA egg), Z80-bus lesson
+  - [notices.md](ui/notices.md) - notices: radar/notice JSON v1 (kinds, live-only gate, decisions), flyover notices + the emergency alert: n= flag + /v1/notice, radar box (plane A, grows open), cockpit ticker, FM chime (KBNA egg), Z80-bus lesson
   - [ambient.md](ui/ambient.md) - ambient mode: idle tours (details → cockpit ride → radar), picking, swallowed exit press, AMBIENT setting
   - [video-maps.md](ui/video-maps.md) - video map: runways + home centrelines from /v1/map in scope pixels, fixed pixels the sweep skips, C_MAP (PAL0 11), MAP setting, RAM
   - [weather.md](ui/weather.md) - weather overlay: IEM NEXRAD via /v1/wx, palette → dBZ, cell sampling, plane A low priority under the scope, w= + AR_H_WX, WEATHER/Z
@@ -45,7 +45,7 @@
 - architecture/
   - [data-path-options.md](architecture/data-path-options.md) - relay vs firmware
   - [contract.md](architecture/contract.md) - relay <-> cart contract: arframe.h source of truth, contract_test.go, contract.lock, lock-step versions
-  - [frame-format.md](architecture/frame-format.md) - compact binary frame (contract v8): header, record, flags, transport, versioning
+  - [frame-format.md](architecture/frame-format.md) - compact binary frame (contract v9): header, record, flags, transport, versioning
 - plans/
   - [roadmap.md](plans/roadmap.md) - current status, hardware checks pending, open decisions
   - [cockpit-mode.md](plans/cockpit-mode.md) - 0.3.0: what's left for cockpit mode, the speed spike and its results

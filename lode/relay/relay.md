@@ -30,7 +30,7 @@ flowchart LR
   `git describe` in `scripts/relay build`) and `frameVer` (= `AR_VER`, 8). Every route but `/healthz` needs
   `v=frameVer`; anything else → `409` (`httpMismatch`) with *"relay vX speaks v8: use the relay and cartridge
   from the same release"*, logged with both versions. The start-up log names both.
-- `GET /v1/frame?lat=<deg>&lon=<deg>&range=<nm>&max=<n>&n=<notice id>&w=<weather id>&v=8`. `range` is clamped to 1–250 (the adsb.fi
+- `GET /v1/frame?lat=<deg>&lon=<deg>&range=<nm>&max=<n>&n=<notice id>&w=<weather id>&v=9`. `range` is clamped to 1–250 (the adsb.fi
   limit) and `max` to 1–96. Missing or invalid `lat`/`lon` → `400`.
 - `200`, `application/octet-stream`, **explicit `Content-Length`**. Go's `net/http` would otherwise
   switch to chunked encoding for bodies over its 2 KiB buffer, and a full frame is 2,320 B.
@@ -52,8 +52,8 @@ flowchart LR
   ≤ 150 m. Heights: GPS altitude minus the EGM96 geoid (`geoid.go`, embedded 1° `geoid.bin` from `tools/geoidgen`),
   never under DEM ground + 3 m.
 - Flyover notices ([../ui/notices.md](../ui/notices.md)): `n=` on frame and track → `hNotice` / `kNotice` when
-  `notices.waiting` (a live notice newer than n; missing n= never waits). `GET /v1/notice?after=<id>&v=8` → one
-  82 B `ar_notice` (`noticeHTTP`, `notice.encode`): the oldest live one newer than id, or the zero notice (id 0).
+  `notices.waiting` (a live notice newer than n; missing n= never waits). `GET /v1/notice?after=<id>&v=9` → one
+  84 B `ar_notice` (`noticeHTTP`, `notice.encode`): the oldest live one newer than id, or the zero notice (id 0).
   The ring exists even without MQTT (then always empty); the frame cache holds no flag (set per request on a copy).
 - Weather ([../ui/weather.md](../ui/weather.md), `wx.go`): `w=` on frames → `hWx` when it isn't the newest IEM
   NEXRAD scan's id (checked ≤ 1/min in the background; missing w= never waits). `GET /v1/wx?lat=&lon=&range=&v=8` →
@@ -90,6 +90,8 @@ empty variables count as unset. For containers and the planned cluster deploymen
 | `-mdns` | `RELAY_MDNS` | `-mqtt-topic` (`atc/status`) | `MQTT_TOPIC` |
 | `-dem` | `RELAY_DEM` | `-mqtt-clear` | `MQTT_CLEAR` |
 | `-notice-ttl` (30 s) | `RELAY_NOTICE_TTL` | `-mqtt-client-id` (`mwradar-relay-<8 hex>`) | `MQTT_CLIENT_ID` |
+| `-atc-notices` (true) | `RELAY_ATC_NOTICES` | `-notice-topic` (`radar/notice`; `off`) | `RADAR_NOTICE_TOPIC` |
+| `-notice-cart-live` (10 s) | `RELAY_NOTICE_CART_LIVE` | `-notice-min-gap` (5 s) | `RELAY_NOTICE_MIN_GAP` |
 | `-sky` (`real`) | `RELAY_SKY` | `-lights` (NASA GIBS) | `RELAY_LIGHTS` |
 | `-wx` (IEM, empty = off) | `RELAY_WX` | `-db` (SQLite, empty = memory) | `RELAY_DB` |
 | `-replay` (a recording) | `RELAY_REPLAY` | `-replay-from` (0 s) | `RELAY_REPLAY_FROM` |
@@ -100,7 +102,15 @@ empty variables count as unset. For containers and the planned cluster deploymen
 - The script's own `RELAY_PORT`, `RELAY_IMAGE`, `RELAY_MDNS` aren't passed in (the container always runs
   `-mdns=false`; the script's `RELAY_MDNS=0` skips the *host* advertisement).
 
-## MQTT: flyover notices (`mqtt.go`, `notice.go`)
+## MQTT: notices (`mqtt.go`, `notice.go`, `radarnotice.go`)
+**Since 0.7.0** one session subscribes to `-mqtt-topic` (`atc/status`, unless `-atc-notices=false` /
+`RELAY_ATC_NOTICES=false`) and `-notice-topic` (`radar/notice`, `RADAR_NOTICE_TOPIC`, `off` = none) in one SUBSCRIBE;
+`mqttRouter` sends each PUBLISH to its handler by `topicMatch` (+/# wildcards). Every notice, whatever its source,
+goes through `notices.offer` (the gate: stale → no cart → dedupe → rate/pending), and `waiting()` (every frame and
+track request) records the cart poll (`polled`) and promotes a pending notice. Flags: `-notice-cart-live` (10 s,
+`RELAY_NOTICE_CART_LIVE`), `-notice-min-gap` (5 s, `RELAY_NOTICE_MIN_GAP`). `GET /v1/stats` serves the counters.
+The JSON v1 contract and the decisions: [../ui/notices.md](../ui/notices.md); user doc `docs/notices.md`.
+
 Cart side and contract: [../ui/notices.md](../ui/notices.md). User-facing setup, the accepted message format and a
 troubleshooting table by log line: `docs/flyover.md` (keep it in step with `parseATC` / `composeNotice`). The relay subscribes, turns entering flights into
 notices, logs them (`notice 23653 (icao ad4747): FLYBY!  AAL1103|AMERICAN  B738|12,275FT 363KT`) and serves them.
@@ -122,8 +132,8 @@ flowchart LR
 - **atc-mqtt data facts** (its FR24 SDK client): `flight_number` is the **ADS-B callsign** (`SWA1234`);
   `aircraft_type` is FR24's aircraft code, normally an ICAO type (`B738`); `airline` comes from atc-mqtt's IATA
   table and `origin`/`destination` are often `"Unknown"`. Positions lag up to its poll interval (45 s).
-- `notices` (one per relay, built in `main` only when MQTT is on): ring of `noticeKeep` 4, each live `-notice-ttl`
-  (30 s); ids u16 from a random start, **never 0** (the cart's "none seen"); `after(id)` uses a signed 16-bit
+- `notices` (one per relay, built in `main` only when MQTT is on): ring of `noticeKeep` 4, each live until its
+  `exp` (`-notice-ttl`, 30 s, for flyovers and rare sightings; `ts + ttl_seconds` for radar/notice); ids u16 from a random start, **never 0** (the cart's "none seen"); `after(id)` uses a signed 16-bit
   difference, so ids wrap. Dedupe by `flight_uuid` (kept 1 h). Reports older than 90 s (by `timestamp`) are dropped.
 - **Match** (`source.match`): only against `source.last` younger than 15 s (i.e. a cart is polling). Same callsign
   within 10 nm wins; else the nearest within 1.5 nm and 2,000 ft, after dead-reckoning the FR24 fix along its heading

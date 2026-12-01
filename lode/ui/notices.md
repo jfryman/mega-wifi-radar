@@ -1,10 +1,12 @@
-# Flyover notices (`src/notice.c`, `src/chime.c`; relay `notice.go`, `mqtt.go`)
+# Notices (`src/notice.c`, `src/chime.c`; relay `notice.go`, `radarnotice.go`, `mqtt.go`)
 
-When a plane passes over the owner's house, the cart shows a short notice and plays a chime. The cart also
-raises the same box itself for an emergency squawk (below: *Emergency alert*). The trigger is the
-owner's `atc-mqtt` service (FR24, 500 m geofence); the relay subscribes to its MQTT topic, composes the text
-and serves it ([../relay/relay.md](../relay/relay.md)). Without a broker the relay never has a notice, and the cart
-behaves as before.
+When a plane passes over the owner's house, the cart shows a short notice and plays a chime. Since 0.7.0 anything
+else can too: a doorbell, an info line, an alert, published as **`radar/notice` JSON v1** (user contract:
+`docs/notices.md`; below: *radar/notice*). The cart also raises the same box itself for an emergency squawk
+(below: *Emergency alert*). Flyovers come from the owner's `atc-mqtt` service (FR24, 500 m geofence) on
+`atc/status`; the relay subscribes to both topics on one connection, composes the text and serves it
+([../relay/relay.md](../relay/relay.md)). Every notice is **live only**: no cart polling, or past its time, and the
+relay drops it. Without a broker the relay never has a notice, and the cart behaves as before.
 
 ```mermaid
 sequenceDiagram
@@ -16,8 +18,8 @@ sequenceDiagram
   C->>R: /v1/frame?...&n=<last seen> (or /v1/track in cockpit mode)
   R-->>C: hflags AR_H_NOTICE (kflags AR_K_NOTICE)
   C->>R: /v1/notice?after=<last seen>
-  R-->>C: struct ar_notice (82 B), id becomes "last seen"
-  C->>C: chime_play; notice box (radar) or ticker (cockpit)
+  R-->>C: struct ar_notice (84 B), id becomes "last seen"
+  C->>C: chime_notice(chime); notice box styled by kind (radar) or ticker (cockpit)
 ```
 
 ## Decisions (owner, 2026-11-01)
@@ -26,11 +28,58 @@ first), 24-character lines composed by the relay, one generic chime plus a KBNA 
 airport chimes exists), FM voice, a stdlib MQTT client with atc-mqtt's variable names, `n=` + a flag instead of an
 extra poll. Shipped in 0.4.0.
 
-## Contract (v4, [../architecture/contract.md](../architecture/contract.md))
+## Decisions (owner, 2026-12-01: the radar/notice topic)
+- A generic notice path, because "a doorbell event isn't an airplane alert": one versioned JSON contract on its own
+  topic (`radar/notice`, configurable), kinds `aircraft|doorbell|info|alert` (unknown → `info`), chimes
+  `flyover|doorbell|soft|alert|none`. homeatc's per-output templates will feed the radar through it (a "radar"
+  output), like the Vestaboards; `atc/status` stays on until then (`RELAY_ATC_NOTICES=false` turns it off).
+- **Live only** (owner: "if the genesis is off, then it's fine if it misses alerts. We only send alerts when it's
+  on"): the relay takes a notice only while a cart polled in the last `-notice-cart-live` (10 s), drops it at
+  `ts + ttl_seconds` (default 30 s), never queues for an absent cart, never replays on reconnect, drops retained
+  messages, dedupes by `dedupe_key` within the ttl, and lets at most one through per `-notice-min-gap` (5 s; the
+  newest waiting one wins). The gate applies to every source: radar/notice, atc flyovers, logbook rare sightings.
+- The relay never trusts the JSON: it cleans text to the box's charset and cuts it (title 22, two lines of 24),
+  clamps numbers, and counts what it drops. Contract v9 adds `kind` + `chime` to `struct ar_notice` (AR_VER bump:
+  an old cart and a new relay refuse each other with 409 / `RELAY VER?`, the repo's lock-step rule).
+
+## radar/notice JSON v1 (relay `radarnotice.go`, user doc `docs/notices.md`)
+```json
+{"v":1,"kind":"doorbell","title":"Ding dong!","lines":["Front door"],"chime":"doorbell","seconds":20,
+ "ts":1764612000,"ttl_seconds":30,"dedupe_key":"doorbell-front-1764612000",
+ "aircraft":{"callsign":"SWA1234","icao":"a1b2c3","type":"B738","airline":"...","origin":"BNA","destination":"MDW",
+             "altitude_ft":1800,"ground_speed_kt":160,"track":20,"lat":36.13,"lon":-86.67}}
+```
+- `v` must be 1. `title` ≤ `AR_NOTICE_TITLE` (22: the cart's icon + a space go in front), `lines` ≤ 2 × 24.
+  Charset 0x20-0x5F (letters upper-cased, typography folded, `{}|~\`` mapped, rest `?`, whitespace squeezed).
+- Defaults by kind (chime, secs): aircraft (flyover, 15), info (none, 15), doorbell (doorbell, 20), alert (alert, 20).
+  `seconds` clamps 3-60; `ttl_seconds` default 30, max 300; `ts` missing = receive time, > 5 s ahead = now.
+- `kind: aircraft` with an `aircraft` object and no text → `composeNotice` (the flyover's own three lines, matched
+  to the scope); with text → shown as given, the object only sets `icao` (explicit, or by `source.match`).
+- Unknown fields are ignored (publishers may add their own); a new `v` needs a relay that reads it.
+- Counters: `GET /v1/stats` → `{"notices":{accepted, delivered (first fetch per id), dropped_stale, dropped_no_cart,
+  dropped_invalid, dropped_retained, deduped, superseded}}`; each decision is logged.
+
+## Kinds on the cart (`notice.c` `show`, contract v9 `ar_notice.kind` / `.chime`)
+| kind | icon (text byte, `radar.c` `icon_tiles`) | title palette | blink | border |
+|---|---|---|---|---|
+| `AR_NK_AIRCRAFT` | none (title 24 wide) | PAL2 cyan (PAL3 with `AR_N_EMERG`) | 2 s | PAL1 (PAL3 with EMERG) |
+| `AR_NK_INFO` | `RADAR_ICON_INFO` (i in a disc) | PAL0 white | none | PAL1 |
+| `AR_NK_DOORBELL` | `RADAR_ICON_BELL` | PAL1 green | 2 s | PAL1 |
+| `AR_NK_ALERT` | `RADAR_ICON_ALERT` (! in a triangle) | PAL3 red | the whole `secs` | PAL3 red |
+- Icons are 3 tiles after the weather tiles (`t_icon`), drawn in colour 15 on the fill (14) like the opaque font;
+  box text bytes 1..3 map to them. `radar_box_open(text, pal, frame)` takes the border palette; a colour change
+  while open sets `box_redraw` (the V-Int redraws the open rectangle, then the text). RAM: +12 B static (9,906 B heap).
+- A kind newer than the cart draws as info; an unknown chime plays nothing (`chime_notice`). Chimes: flyover =
+  `chime_play` (generic / KBNA), doorbell = bell E5 → C5 (24 frames apart, rings ~1.5 s), soft = one quiet G5 bell
+  (`softbell`, TLs +10), alert = the hi-lo. Cockpit status slot: `OVERHEAD!` / `NOTICE` / `DOORBELL!` / `ALERT!`.
+- The emergency alert (`alert.c`) is `AR_NK_ALERT` + `AR_NC_ALERT` now: its headlines are ≤ 22 characters.
+
+## Contract (v4, kind + chime since v9, [../architecture/contract.md](../architecture/contract.md))
 - `n=` on `/v1/frame` and `/v1/track` = the last notice id seen (0 = none yet). The relay sets the flag when a
   live notice is newer (ids are u16 from a random start, wrap, never 0: newer means `(s16)(id - seen) > 0`).
-- `/v1/notice?after=` → `struct ar_notice`: `"AN"`, ver, `nflags` (`AR_N_ICAO`, `AR_N_EMERG`), `id`, `icao[3]`,
-  `secs` (15), `text[72]` = 3 lines of `AR_NOTICE_COLS` (24), upper-case ASCII. Id 0 = gone meanwhile.
+- `/v1/notice?after=` → `struct ar_notice` (84 B): `"AN"`, ver, `nflags` (`AR_N_ICAO`, `AR_N_EMERG`), `id`, `icao[3]`,
+  `secs` (15), `kind` (`AR_NK_*`), `chime` (`AR_NC_*`), `text[72]` = 3 lines of `AR_NOTICE_COLS` (24), upper-case
+  ASCII. Id 0 = gone meanwhile.
 - Stateless relay: what a cart has seen lives only in the cart (`feed_relay.c` `notice_seen`).
 
 ## Cart flow (`notice.c`, one notice at a time)
@@ -120,6 +169,14 @@ flowchart LR
 - Emergency alert: `make sim SIM_FLAGS=-DFAKE_EMERG` makes the fake feed's third aircraft squawk 7700 from its
   second frame (a RAM copy of the frame, that build only); the box opens ~10 s after the radar starts (two
   polls), about 30 s into `scripts/sim`.
+- Kinds: `make sim SIM_FLAGS=-DFAKE_NOTICE_KINDS` makes the fake notices come every 25 s in turn aircraft,
+  doorbell, info, alert; in MAME (`scripts/sim out/sim.bin 44,69,94,119`) each box is open at those seconds
+  (`docs/img/notice-*.png`). Sound (2026-12-01, `SIM_WAV`): flyover at ~38.5 s, doorbell E5 → C5 at ~64 s, info
+  silent, alert hi-lo at ~115.5 s.
+- Relay: `go test ./...` covers every gate rule (radarnotice_test.go): parse/defaults, invalid, sanitize, aircraft
+  no-loss, no cart / stale / expiry, dedupe, rate + supersede, retained, router + two-topic SUBSCRIBE.
+  By hand: `make mqtt-start relay-start`, a cart (or `curl .../v1/frame?...&n=0&v=9`) polling, then
+  `scripts/radar-notice -k doorbell "Ding dong!" "Front door"` and `curl localhost:8080/v1/stats`.
 - `make sim`: the fake feed raises a notice about the nearest airborne aircraft 20 s after the first frame, then
   every 90 s (`feed_fake.c`). `print/shots.txt` `notice | 34` is the manual's shot (the box open).
 - Sound: `SIM_WAV=out/x.wav scripts/sim out/sim.bin 36` records MAME's mix. The pitch check (2026-11-01) took, at
@@ -127,7 +184,7 @@ flowchart LR
   harmonics, rejecting candidates with no energy at the fundamental (the bell's ×2 partial, the guitar's strong
   2nd harmonic) and skipping the subtraction for a re-struck pitch. Both tunes: every note right.
 - Relay end to end: `make mqtt-start relay-start mqtt-pub`, then `curl '/v1/frame?...&n=0&v=4'` (hflags 0x04) and
-  `curl '/v1/notice?after=0&v=4' | xxd`.
+  `curl '/v1/notice?after=0&v=9' | xxd`.
 
 Related: [../relay/relay.md](../relay/relay.md), [screen-layout.md](screen-layout.md),
 [detail-popup.md](detail-popup.md), [cockpit.md](cockpit.md), [config-screen.md](config-screen.md).

@@ -28,6 +28,9 @@ Pick any aircraft to ride along in a **cockpit view** over the real terrain bene
 - **Emergency alert:** a box and a two-tone alert when any aircraft squawks 7700, 7600 or 7500.
 - **Flyover notices:** with an MQTT feed of planes passing over your house, a box and a chime the moment one
   goes over ([docs/flyover.md](docs/flyover.md)).
+- **Notices from anything:** a doorbell, a finished wash or a smoke alarm pops up with its own icon, colour and
+  chime, from one MQTT message (Home Assistant, a script; [docs/notices.md](docs/notices.md)). Only while the
+  cartridge is on: nothing stale piles up.
 - **Ambient mode:** left alone, it tours flights by itself (details, a cockpit ride, back to the radar), for a
   cartridge that lives on a TV.
 - **Boot sequence:** a 787 departure in which every radio call is a real boot step, with engine and radio
@@ -102,6 +105,7 @@ See [docs/usage.md](docs/usage.md) for controls and settings.
 | [docs/usage.md](docs/usage.md) | Boot, setup screen, controls, themes, ambient mode, what's on screen |
 | [docs/relay.md](docs/relay.md) | Running and configuring the relay; its HTTP API |
 | [docs/flyover.md](docs/flyover.md) | Flyover notices: connecting an MQTT feed of planes over your home, and its message format |
+| [docs/notices.md](docs/notices.md) | Notices from anything (doorbell, info, alert, aircraft): the `radar/notice` JSON v1 contract, delivery rules, Home Assistant |
 | [docs/print.md](docs/print.md) | Cartridge label, box cover and manual: building and printing them |
 | [docs/building.md](docs/building.md) | Building the ROM and relay from source, emulator builds, CI |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |

@@ -74,13 +74,14 @@ func TestNoticeRing(t *testing.T) {
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	ns := newNotices(nil, 30*time.Second)
 	ns.now = func() time.Time { return now }
-	ns.next = 0xFFFE // wraps past 0, which is never an id
+	ns.lastPoll, ns.minGap = now, 0 // a cart polling, no rate limit: this test is about the ring
+	ns.next = 0xFFFE                // wraps past 0, which is never an id
 	if _, ok := ns.after(0); ok {
 		t.Fatal("empty ring has a notice")
 	}
 	var ids []uint16
 	for _, u := range []string{"a", "b", "a", "c"} { // "a" again: a QoS 1 redelivery
-		if n, ok := ns.add(atcFlight{UUID: u, Number: "X" + u, Timestamp: now.Format(time.RFC3339)}); ok {
+		if n, res := ns.add(atcFlight{UUID: u, Number: "X" + u, Timestamp: now.Format(time.RFC3339)}); res == offerAccepted {
 			ids = append(ids, n.id)
 		}
 	}
@@ -96,7 +97,7 @@ func TestNoticeRing(t *testing.T) {
 	if _, ok := ns.after(2); ok {
 		t.Fatal("nothing is after the newest")
 	}
-	if _, ok := ns.add(atcFlight{UUID: "old", Timestamp: now.Add(-2 * time.Minute).Format(time.RFC3339)}); ok {
+	if _, res := ns.add(atcFlight{UUID: "old", Timestamp: now.Add(-2 * time.Minute).Format(time.RFC3339)}); res != offerStale {
 		t.Fatal("a 2-minute-old report should be dropped")
 	}
 	for i := 0; i < noticeKeep+2; i++ {
@@ -106,6 +107,7 @@ func TestNoticeRing(t *testing.T) {
 		t.Fatalf("ring holds %d", len(ns.ring))
 	}
 	now = now.Add(31 * time.Second)
+	ns.lastPoll = now
 	if _, ok := ns.after(0); ok {
 		t.Fatal("notices outlive the TTL")
 	}

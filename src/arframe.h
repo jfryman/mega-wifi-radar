@@ -13,7 +13,7 @@
  * Big-endian, naturally aligned: read it in place from a word-aligned buffer. */
 #include <genesis.h>
 
-#define AR_VER          8
+#define AR_VER          9
 #define AR_REC_SIZE     28
 #define AR_MAX_RECS     96
 #define AR_HDR_SIZE     16
@@ -100,18 +100,33 @@
 #define AR_K_ALT_UNK     0x08   /* z is the ground under the aircraft */
 #define AR_K_NOTICE      0x10   /* as AR_H_NOTICE, in cockpit mode */
 
-/* Flyover notices (lode/plans/flyover-notices.md): a plane over the owner's house, from the relay's MQTT feed.
+/* Notices (lode/ui/notices.md): a plane over the owner's house (atc-mqtt), or anything published on the relay's
+ * radar/notice MQTT topic (doorbell, info, alert; docs/notices.md, JSON v1). The relay composes the text.
  * GET <relay> AR_NOTICE_PATH AR_NOTICE_QUERY (the last notice id seen, 0 for none; AR_VER): one struct
  * ar_notice, the oldest waiting one newer than that id, or one with id 0 if none is waiting any more.
  * Ids wrap: newer means (s16)(id - seen) > 0. */
 #define AR_NOTICE_PATH   "/v1/notice"
 #define AR_NOTICE_QUERY  "?after=%u&v=%u"
-#define AR_NOTICE_SIZE   82
-#define AR_NOTICE_COLS   24     /* characters per line; text holds 3 lines */
+#define AR_NOTICE_SIZE   84
+#define AR_NOTICE_COLS   24     /* characters per line; text holds 3 lines: the title, then two */
+#define AR_NOTICE_TITLE  22     /* title characters from a radar/notice publisher: the cart puts the kind's icon in front */
 
 /* struct ar_notice.nflags */
 #define AR_N_ICAO        0x01   /* icao is the aircraft in the feed */
 #define AR_N_EMERG       0x02
+
+/* struct ar_notice.kind: how the cart draws it. A kind the cart doesn't know is drawn as AR_NK_INFO. */
+#define AR_NK_AIRCRAFT   0      /* the flyover look: no icon, cyan headline */
+#define AR_NK_INFO       1      /* quiet: an "i" icon, white, no blink */
+#define AR_NK_DOORBELL   2      /* a bell icon, green blinking title */
+#define AR_NK_ALERT      3      /* a "!" icon, red border, red title blinking the whole time */
+
+/* struct ar_notice.chime: which tune plays. A chime the cart doesn't know plays none. */
+#define AR_NC_NONE       0
+#define AR_NC_FLYOVER    1      /* the flyover chime (KBNA: the easter egg) */
+#define AR_NC_DOORBELL   2      /* ding-dong */
+#define AR_NC_SOFT       3      /* one soft note */
+#define AR_NC_ALERT      4      /* the emergency hi-lo */
 
 /* Weather (lode/ui/weather.md): precipitation from weather radar, sampled by the relay on the scope's cell grid.
  * GET <relay> AR_WX_PATH AR_WX_QUERY (lat, lon as degrees; range nm; AR_VER): one struct ar_wx. Cell (col, row)
@@ -247,7 +262,7 @@ struct ar_track {
     char cs[8];         /* space padded */
 };
 
-/* A flyover notice: three lines composed by the relay, ready to print. */
+/* A notice: three lines composed by the relay, ready to print. */
 struct ar_notice {
     char magic[2];      /* "AN" */
     u8 ver;             /* AR_VER */
@@ -255,7 +270,9 @@ struct ar_notice {
     u16 id;             /* 0: no notice */
     u8 icao[3];         /* with AR_N_ICAO */
     u8 secs;            /* how long to show it */
-    char text[72];      /* 3 lines of AR_NOTICE_COLS, space padded, upper-case ASCII */
+    u8 kind;            /* AR_NK_* */
+    u8 chime;           /* AR_NC_* */
+    char text[72];      /* 3 lines of AR_NOTICE_COLS, space padded, upper-case ASCII (0x20..0x5F) */
 };
 
 /* Weather cells for one home point and range. */
@@ -328,7 +345,7 @@ _Static_assert(sizeof(struct ar_rec) == AR_REC_SIZE, "ar_rec must be 28 bytes");
 _Static_assert(sizeof(struct ar_detail) == AR_DETAIL_SIZE, "ar_detail must be 96 bytes");
 _Static_assert(sizeof(struct ar_terrain) == AR_TERRAIN_HDR, "ar_terrain must be 104 bytes");
 _Static_assert(sizeof(struct ar_track) == AR_TRACK_SIZE, "ar_track must be 40 bytes");
-_Static_assert(sizeof(struct ar_notice) == AR_NOTICE_SIZE, "ar_notice must be 82 bytes");
+_Static_assert(sizeof(struct ar_notice) == AR_NOTICE_SIZE, "ar_notice must be 84 bytes");
 _Static_assert(sizeof(((struct ar_notice *)0)->text) == 3 * AR_NOTICE_COLS, "ar_notice.text is 3 lines");
 _Static_assert(sizeof(struct ar_wx) == AR_WX_SIZE, "ar_wx must be 190 bytes");
 _Static_assert(sizeof(((struct ar_wx *)0)->cells) == AR_WX_N * AR_WX_ROW, "ar_wx.cells is AR_WX_N rows");
@@ -357,7 +374,8 @@ AR_AT(ar_track, y, 8); AR_AT(ar_track, z, 12); AR_AT(ar_track, vx, 16); AR_AT(ar
 AR_AT(ar_track, vz, 20); AR_AT(ar_track, heading, 22); AR_AT(ar_track, bank, 24); AR_AT(ar_track, age, 25);
 AR_AT(ar_track, alt, 26); AR_AT(ar_track, gs, 28); AR_AT(ar_track, vrate, 30); AR_AT(ar_track, cs, 32);
 AR_AT(ar_notice, magic, 0); AR_AT(ar_notice, ver, 2); AR_AT(ar_notice, nflags, 3); AR_AT(ar_notice, id, 4);
-AR_AT(ar_notice, icao, 6); AR_AT(ar_notice, secs, 9); AR_AT(ar_notice, text, 10);
+AR_AT(ar_notice, icao, 6); AR_AT(ar_notice, secs, 9); AR_AT(ar_notice, kind, 10);
+AR_AT(ar_notice, chime, 11); AR_AT(ar_notice, text, 12);
 AR_AT(ar_wx, magic, 0); AR_AT(ar_wx, ver, 2); AR_AT(ar_wx, wflags, 3); AR_AT(ar_wx, id, 4); AR_AT(ar_wx, range_nm, 6);
 AR_AT(ar_wx, cells, 8);
 AR_AT(ar_map, magic, 0); AR_AT(ar_map, ver, 2); AR_AT(ar_map, mflags, 3); AR_AT(ar_map, range_nm, 4);

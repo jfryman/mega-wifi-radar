@@ -59,7 +59,10 @@
 - Sky delta - repaint only the sky rows a VRAM copy's terrain uncovered since that copy's last frame.
 - Reconnect - module reset (`mw_init`) + detect + join + relay lookup after 3 failed requests in a row, backing off 15/30/60 s (`feed_reconnect`).
 - Flyover notice - a short message on the cart when a plane passes over the owner's house, from atc-mqtt via the relay's MQTT subscription; `struct ar_notice`, three 24-char lines composed by the relay.
-- Notice box - the bordered box on plane A over the scope's centre that grows open, shows a flyover notice and shrinks shut (`radar_box_*`).
+- Notice box - the bordered box on plane A over the scope's centre that grows open, shows a notice (styled by its kind) and shrinks shut (`radar_box_*`).
+- radar/notice - the generic MQTT notice topic, JSON v1 (`docs/notices.md`): kind, title, lines, chime, seconds, ts, ttl_seconds, dedupe_key, optional aircraft; anything (Home Assistant, homeatc, `scripts/radar-notice`) can publish one.
+- Notice kind / chime - `ar_notice.kind` (`AR_NK_AIRCRAFT/INFO/DOORBELL/ALERT`: icon, colours, blink) and `.chime` (`AR_NC_*`), contract v9.
+- Live-only delivery - the relay's notice gate (`notices.offer`): a notice is taken only while a cart polled in the last 10 s and before its ts + ttl; nothing is queued or replayed for a cart that's off.
 - Notice id / `n=` - u16 id of a notice (wraps, never 0); the cart sends the last one it saw as `n=` and the relay flags a newer one (`AR_H_NOTICE` / `AR_K_NOTICE`).
 - Chime - the FM tune played with a notice (`chime.c`): a generic bell, or the KBNA "Music City" lick; the emergency alert's hi-lo tone; setup's SOUND turns them off (with the boot sound).
 - Emergency alert - the notice box + hi-lo tone the cart raises itself when an aircraft shows `AR_F_EMERG` on 2 polls in a row (`alert.c`, `notice_local`).

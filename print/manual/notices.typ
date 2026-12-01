@@ -13,8 +13,9 @@ flyover feed, a service that announces planes overhead (see _The Relay_).
 #key(4)[Buttons][*C* opens the aircraft's details. *B* dismisses the notice; it goes by itself after
   15 seconds.]
 
-A chime plays as it arrives (*SOUND* in Setup turns it off). Some home airports have a tune of their
-own. In the Cockpit View, *OVERHEAD!* shows next to the callsign and the notice scrolls along the bottom.
+A chime plays as it arrives (*SOUND* in Setup turns it off); some home airports have their own. In the
+Cockpit View the notice scrolls along the bottom. The relay can pass on other news too, each with its own icon
+and chime: the doorbell (a bell, green), information (*i*, white, quiet) or an alarm (*!*, all red).
 
 When any aircraft on the radar squawks an emergency (7700, 7600 radio failure or 7500), the same box
 opens with *SQUAWK 7700 EMERGENCY*, where it is, and a two-tone alert.

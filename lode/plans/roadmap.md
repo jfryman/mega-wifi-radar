@@ -34,7 +34,10 @@ flowchart TD
   cart). **v0.6.0** (2026-11-02: the STARS type line,
   ~2.7 KB of RAM freed, contract v8; seen on the cart). **v0.6.1** (2026-11-02: cockpit mode near the ground: approach scale, runways and their lights, the
   renderer's column-step and roll fixes, the banked sky, smooth rides and rollouts; relay recordings and `make replay`;
-  contract unchanged, v8; the arrival checked on the cart). 0.6.2 is open in `CHANGELOG.md`.
+  contract unchanged, v8; the arrival checked on the cart). **0.7.0** is open in `CHANGELOG.md` (was 0.6.2): the
+  `radar/notice` topic (JSON v1), notice kinds + chimes, live-only delivery, contract v9 (2026-12-01, branch
+  `radar-notice-v1`, PR for the owner; MAME-verified, **not yet on the cart**: the owner flashes it with FlashKit, and the
+  cluster relay moves to 0.7.0 at the same time).
 - **The cart** runs the v0.6.1 tag (contract v8, built at `5883d6f`, CRC32 `AF018A63`, flashed 2026-11-02)
   with the dev relay from the same checkout (a build needs the relay from the same contract version). The dev file (`src/dev_config.h`) is gone, so dev builds are
   release-style; settings and Wi-Fi live on the module.
@@ -52,6 +55,8 @@ flowchart TD
   the remembered sort order, the night sky in cockpit mode.
 
 ## Not yet checked on hardware
+- 0.7.0 notice kinds on the cart: doorbell / info / alert boxes, their chimes on a TV, the alert's red border
+  redraw, and live-only delivery against the cluster relay (a notice published with the cart off never shows).
 - Cockpit mode at cruise after the 0.6.1 renderer fixes (column step, roll overflow, banked sky): a live ride in a
   steep turn, and the HUD's fps low down (the arrival itself is checked with `make replay`).
 - Reconnect after the relay host sleeps mid-session (0.3.0, [../net/reconnect.md](../net/reconnect.md)): run the radar,

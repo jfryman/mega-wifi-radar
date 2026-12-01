@@ -1,4 +1,4 @@
-# Compact frame format (contract v8)
+# Compact frame format (contract v9; v9 changed only `ar_notice`, see ../ui/notices.md)
 
 The binary snapshot of nearby traffic that the console consumes. The digester produces it: the relay
 (option A) now, possibly the ESP32 firmware (option B) later, in byte-identical form. The console
