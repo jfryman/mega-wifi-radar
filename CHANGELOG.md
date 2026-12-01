@@ -1,4 +1,6 @@
-## 0.7.0 (Unreleased)
+## 0.7.1 (Unreleased)
+
+## 0.7.0 (November 30, 2026)
 
 BACKWARDS INCOMPATIBILITIES:
 

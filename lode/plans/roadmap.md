@@ -34,10 +34,9 @@ flowchart TD
   cart). **v0.6.0** (2026-11-02: the STARS type line,
   ~2.7 KB of RAM freed, contract v8; seen on the cart). **v0.6.1** (2026-11-02: cockpit mode near the ground: approach scale, runways and their lights, the
   renderer's column-step and roll fixes, the banked sky, smooth rides and rollouts; relay recordings and `make replay`;
-  contract unchanged, v8; the arrival checked on the cart). **0.7.0** is open in `CHANGELOG.md` (was 0.6.2): the
-  `radar/notice` topic (JSON v1), notice kinds + chimes, live-only delivery, contract v9 (2026-12-01, branch
-  `radar-notice-v1`, PR for the owner; MAME-verified, **not yet on the cart**: the owner flashes it with FlashKit, and the
-  cluster relay moves to 0.7.0 at the same time).
+  contract unchanged, v8; the arrival checked on the cart). **v0.7.0** (2026-11-30: the
+  `radar/notice` topic (JSON v1), notice kinds + chimes, live-only delivery, contract v9; MAME-verified, flashed with
+  the cluster relay moved to 0.7.0 at the same time). 0.7.1 is open in `CHANGELOG.md`.
 - **The cart** runs the v0.6.1 tag (contract v8, built at `5883d6f`, CRC32 `AF018A63`, flashed 2026-11-02)
   with the dev relay from the same checkout (a build needs the relay from the same contract version). The dev file (`src/dev_config.h`) is gone, so dev builds are
   release-style; settings and Wi-Fi live on the module.
