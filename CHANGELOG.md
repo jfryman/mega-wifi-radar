@@ -1,4 +1,6 @@
-## 0.7.1 (Unreleased)
+## 0.7.2 (Unreleased)
+
+## 0.7.1 (November 30, 2026)
 
 BUG FIXES:
 
