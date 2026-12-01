@@ -164,7 +164,7 @@ jobs:
       - name: Vet and test
         run: |
           (cd web && go vet ./... && go test ./...)
-          (cd web && node --test test/)
+          (cd web && node --test test/*.test.mjs)
           for f in web/static/js/*.js; do node --check "$f"; done
 
       - name: Version

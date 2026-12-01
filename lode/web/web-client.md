@@ -61,5 +61,5 @@ entry configures the page without storage: `kiosk`, `icao`, `lat`+`lon`, `theme`
 `https://radar.app.frykin.com/?kiosk&sound=1` (the office TV playlist: infra/argocd-ox lode observability/office-tv.md).
 
 ## Develop
-`make web-test` (go vet/test + `node --test web/test/`), `make web-run` (serves the working tree on :8081 against
+`make web-test` (go vet/test + `node --test test/*.test.mjs` in web/; a bare directory fails on Node 22), `make web-run` (serves the working tree on :8081 against
 `RELAY_URL`, default the dev relay of `make relay-start`).

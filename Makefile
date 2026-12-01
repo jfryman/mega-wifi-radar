@@ -95,7 +95,7 @@ relay-stop:
 # page pick other airports: only against a dev relay, each one becomes a logbook home there.
 RELAY_URL ?= http://localhost:8080
 web-test:
-	cd web && go vet ./... && go test -count=1 ./... && node --test test/
+	cd web && go vet ./... && go test -count=1 ./... && node --test test/*.test.mjs
 
 web-run:
 	cd web && WEB_STATIC=static RELAY_URL=$(RELAY_URL) go run . -listen :8081

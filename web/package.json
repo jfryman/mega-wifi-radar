@@ -4,6 +4,6 @@
   "type": "module",
   "description": "MegaWiFi Radar in a browser: tests only, the client has no build step and no dependencies",
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/*.test.mjs"
   }
 }
