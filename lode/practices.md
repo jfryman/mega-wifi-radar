@@ -63,3 +63,8 @@ The container build enforces this; see [build/container-build.md](build/containe
 
 Related: [platform/sgdk-megawifi.md](platform/sgdk-megawifi.md), [platform/hardware.md](platform/hardware.md).
 - Secret scan: `.github/workflows/gitleaks.yml` (port of infra/ci-templates `templates/gitleaks.yml`) fails a PR or push to main on new secrets, values redacted. False positives get a described `[[allowlists]]` entry in `.gitleaks.toml` (never a line number); a real secret gets removed and rotated.
+
+## Canon
+- `canon/` holds James's design docs, requirements and decisions; code + lode derive from it.
+  Agents read and cite it, never edit it. enforced-by: Action `.github/workflows/canon-guard.yml` (copy of infra/ci-templates canon-guard) +
+  CODEOWNERS `/canon/ @jfryman`. Conflict with canon: quote it in an issue/MR comment, James edits.
