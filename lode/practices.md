@@ -62,3 +62,8 @@ flowchart LR
 The container build enforces this; see [build/container-build.md](build/container-build.md).
 
 Related: [platform/sgdk-megawifi.md](platform/sgdk-megawifi.md), [platform/hardware.md](platform/hardware.md).
+
+## Canon
+- `canon/` holds James's design docs, requirements and decisions; code + lode derive from it.
+  Agents read and cite it, never edit it. enforced-by: Action `.github/workflows/canon-guard.yml` (copy of infra/ci-templates canon-guard) +
+  CODEOWNERS `/canon/ @jfryman`. Conflict with canon: quote it in an issue/MR comment, James edits.
