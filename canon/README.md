@@ -8,3 +8,4 @@ derive from what is here.
 - Disagree with something here? Quote it in an issue or MR comment; James edits.
 
 (Empty scaffold: James fills this in.)
+- PROOF: agent edit, must fail canon-guard
