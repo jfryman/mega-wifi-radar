@@ -43,7 +43,7 @@ jobs:
           if [ -f .gitleaks.toml ]; then set -- "$@" --config /repo/.gitleaks.toml; echo "gitleaks: config .gitleaks.toml"; fi
           if [ -f .gitleaks-baseline.json ]; then set -- "$@" --baseline-path /repo/.gitleaks-baseline.json; echo "gitleaks: baseline .gitleaks-baseline.json"; fi
           rc=0
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" "$IMAGE" \
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" --entrypoint sh "$IMAGE" \
             sh -c 'git config --global --add safe.directory /repo && exec gitleaks "$@"' gitleaks "$@" || rc=$?
           case "$rc" in
             0) echo "gitleaks: clean" ;;
