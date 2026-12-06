@@ -1,0 +1,90 @@
+# canon-guard: agents never commit to canon/ (James's; lode/practices.md "Canon"). Fails when a non-merge
+# commit touching canon/ has an agent author/committer, or a PR touching canon/ is opened/pushed by
+# someone other than CANON_EDITORS. Only exception: a commit that only adds canon/README.md (scaffold).
+# The script is a copy of infra/ci-templates templates/canon-guard.yml (GitLab; runbook in that repo's
+# lode/canon-guard.md, foxden/backlog#189): keep them in sync, change it there first.
+name: canon-guard
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  canon-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: canon-guard
+        env:
+          CANON_DIR: canon
+          CANON_EDITORS: jfryman
+          CANON_AGENT_IDENTITIES: '^(pip|pip fryman|pipthefox|renovate bot|lode-reader|atlantis|gitlab duo) <|<(phillip|pip)@frykinindustries\.com>|<pip@fryman\.io>|<pipthefox@|<renovate|<lode-reader|<atlantis|<project_[0-9]+_bot|<group_[0-9]+_bot|\[bot\]'
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -eu
+          # map GitHub's event onto the GitLab variables the shared script reads
+          if [ "$EVENT" = pull_request ]; then
+            export CI_PIPELINE_SOURCE=merge_request_event CI_COMMIT_SHA="$PR_HEAD" GITLAB_USER_LOGIN="$ACTOR"
+            export CI_MERGE_REQUEST_DIFF_BASE_SHA="$(git merge-base "$PR_BASE" "$PR_HEAD")"
+          else
+            export CI_PIPELINE_SOURCE=push CI_COMMIT_SHA="$GITHUB_SHA" CI_COMMIT_BRANCH="$GITHUB_REF_NAME"
+            export CI_COMMIT_BEFORE_SHA="$PUSH_BEFORE"
+          fi
+          set -eu
+          zero=0000000000000000000000000000000000000000
+          range=""
+          if [ "$CI_PIPELINE_SOURCE" = merge_request_event ] && [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+            range="$CI_MERGE_REQUEST_DIFF_BASE_SHA..$CI_COMMIT_SHA"
+          elif [ -n "${CI_COMMIT_BRANCH:-}" ] && [ "$CI_COMMIT_BRANCH" != "$CI_DEFAULT_BRANCH" ]; then
+            git fetch -q origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH" || true
+            mb=$(git merge-base "origin/$CI_DEFAULT_BRANCH" "$CI_COMMIT_SHA" 2>/dev/null || true)
+            [ -n "$mb" ] && range="$mb..$CI_COMMIT_SHA"
+          elif [ -n "${CI_COMMIT_BEFORE_SHA:-}" ] && [ "$CI_COMMIT_BEFORE_SHA" != "$zero" ] \
+               && git merge-base --is-ancestor "$CI_COMMIT_BEFORE_SHA" "$CI_COMMIT_SHA" 2>/dev/null; then
+            range="$CI_COMMIT_BEFORE_SHA..$CI_COMMIT_SHA"
+          fi
+          [ -n "$range" ] || range="$CI_COMMIT_SHA"   # first push / force-push: all history
+          echo "canon-guard: checking $range for changes under $CANON_DIR/"
+          commits=$(git rev-list --no-merges "$range" -- "$CANON_DIR/")
+          if [ -z "$commits" ]; then echo "canon-guard: no commit touches $CANON_DIR/: ok"; exit 0; fi
+          bad=0; real=0
+          for c in $commits; do
+            who_a=$(git log -1 --format='%an <%ae>' "$c"); who_c=$(git log -1 --format='%cn <%ce>' "$c")
+            changes=$(git diff-tree --no-commit-id -r --root --name-status "$c" -- "$CANON_DIR/")
+            if [ "$changes" = "$(printf 'A\t%s/README.md' "$CANON_DIR")" ]; then
+              echo "canon-guard: $c only adds $CANON_DIR/README.md (scaffold): allowed"; continue
+            fi
+            real=1
+            if printf '%s\n%s\n' "$who_a" "$who_c" | grep -qiE "$CANON_AGENT_IDENTITIES"; then
+              echo "canon-guard: AGENT COMMIT TOUCHES CANON: $(git log -1 --format='%h %s' "$c")"
+              echo "  author: $who_a | committer: $who_c"
+              printf '%s\n' "$changes" | sed 's/^/  /'
+              bad=1
+            fi
+          done
+          if [ "$CI_PIPELINE_SOURCE" = merge_request_event ] && [ "$real" = 1 ]; then
+            user="${GITLAB_USER_LOGIN:-}"
+            case " $CANON_EDITORS " in
+              *" $user "*) ;;
+              *) echo "canon-guard: $CANON_DIR/ changes in an MR pipeline run by '$user' (canon editors: $CANON_EDITORS)"; bad=1 ;;
+            esac
+          fi
+          if [ "$bad" = 1 ]; then
+            echo "canon-guard: FAILED. canon/ is James's: agents read and cite it, never edit it."
+            echo "Fix: drop the canon/ change from this MR; quote the conflict in an issue or MR comment so James can edit."
+            echo "Runbook: infra/ci-templates lode/canon-guard.md"
+            exit 1
+          fi
+          echo "canon-guard: canon/ changes are by canon editors: ok"
