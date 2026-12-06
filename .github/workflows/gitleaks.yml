@@ -1,0 +1,64 @@
+# Secret scan (gitleaks), GitHub port of infra/ci-templates templates/gitleaks.yml (gitlab.int.fryman.io):
+# same pinned image, range-only scans, --redact (values never printed), fails on new findings only.
+# Exceptions: a described [[allowlists]] entry in .gitleaks.toml (never a line number). A real secret:
+# remove it and rotate it; once pushed it is leaked. Runbook: infra/ci-templates lode/gitleaks.md.
+name: gitleaks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: gitleaks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IMAGE: docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      BEFORE: ${{ github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks
+        run: |
+          set -eu
+          zero=0000000000000000000000000000000000000000
+          range=""
+          if [ -n "$BASE" ]; then
+            mb=$(git merge-base "$BASE" "$HEAD" 2>/dev/null || true)
+            [ -n "$mb" ] && range="$mb..$HEAD"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "$zero" ] && git merge-base --is-ancestor "$BEFORE" "$HEAD" 2>/dev/null; then
+            range="$BEFORE..$HEAD"
+          fi
+          set -- git /repo --no-banner --redact --exit-code 3 --report-format json --report-path /repo/gitleaks-report.json
+          if [ -n "$range" ]; then set -- "$@" --log-opts="$range"; echo "gitleaks: scanning $range"
+          else echo "gitleaks: no usable range (first push or force-push): scanning full history"; fi
+          if [ -f .gitleaks.toml ]; then set -- "$@" --config /repo/.gitleaks.toml; echo "gitleaks: config .gitleaks.toml"; fi
+          if [ -f .gitleaks-baseline.json ]; then set -- "$@" --baseline-path /repo/.gitleaks-baseline.json; echo "gitleaks: baseline .gitleaks-baseline.json"; fi
+          rc=0
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" "$IMAGE" \
+            sh -c 'git config --global --add safe.directory /repo && exec gitleaks "$@"' gitleaks "$@" || rc=$?
+          case "$rc" in
+            0) echo "gitleaks: clean" ;;
+            3) echo "::error::gitleaks: NEW SECRET FINDINGS (values redacted). Report artifact: gitleaks-report.json"
+               sed -n 's/.*"File": "\([^"]*\)".*/\1/p' gitleaks-report.json | sort | uniq -c || true
+               echo "Fix: remove the secret and ROTATE it (it is in git history now). False positive only:"
+               echo "add a described [[allowlists]] rule to .gitleaks.toml."
+               exit 1 ;;
+            *) echo "::error::gitleaks: tool error (exit $rc): failing closed"; exit "$rc" ;;
+          esac
+      - name: report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gitleaks-report
+          path: gitleaks-report.json
+          if-no-files-found: ignore
+          retention-days: 30

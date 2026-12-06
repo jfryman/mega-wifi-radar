@@ -1,0 +1,12 @@
+# gitleaks config: read by .github/workflows/gitleaks.yml and local scans/hooks.
+# Exceptions: one described [[allowlists]] entry per reviewed false positive, matching the text
+# (regex/stopword/path), never a line number. Never allowlist a real secret: remove + rotate it.
+# How: infra/ci-templates lode/gitleaks.md (gitlab.int.fryman.io)
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "2026-12-06 pip (gitleaks_coverage): example notice JSON in the docs has a \"dedupe_key\" field (a dedupe identifier, not a credential)."
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''"dedupe_key"\s*:''']
