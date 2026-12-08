@@ -1,0 +1,9 @@
+# External consumers of the relay HTTP contract (AR_VER in src/arframe.h), outside this repo.
+# The cartridge is not listed: it ships from the same tag (lock-step, lode/architecture/contract.md).
+# Registry of record: infra/ci-templates contracts/relay-frame.yaml (this file mirrors its consumers;
+# GitHub CI can't reach gitlab.int). TestContractConsumers fails when AR_VER moves and a consumer here
+# hasn't been updated, so a bump can't merge while it would break one silently.
+#
+#   <consumer> accepts <AR_VER> <where the consumer pins it>
+#   <consumer> refuses <AR_VER> <tracking link>   (breaking it on purpose; say where it's tracked)
+frykin/pixoo-cycler accepts 9 pixoo_cycler/relay.py:CONTRACT

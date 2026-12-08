@@ -45,11 +45,22 @@ still 2: bump AR_VER…"*; after a bump: *"run make contract-lock"*). At runtime
 Mutation-checked (2026-10-29): a comment edit passes; a value change without a bump fails; a bump without
 re-locking fails; a new `AR_*` item or struct fails until mapped.
 
+## Consumers outside the repo (`relay/consumers.lock`)
+Lock-step covers the cart, not the other clients of the relay's HTTP API. `relay/consumers.lock` lists each one
+with the `AR_VER` it accepts and where it pins it (today: frykin/pixoo-cycler, `pixoo_cycler/relay.py` `CONTRACT`,
+for the `radar` screen). `TestContractConsumers` fails when `AR_VER` differs from a consumer's line, so a bump
+can't merge until that consumer's update is merged (`accepts <new>`) or it is broken on purpose
+(`refuses <new> <tracking link>`). Registry of record: infra/ci-templates `contracts/relay-frame.yaml` (GitHub CI
+can't reach gitlab.int, so the consumer list is mirrored here; change both). Added for foxden/backlog#178 after the
+2026-12-01 v8 -> v9 bump broke the Pixoo radar with every pipeline green. Replayed 2026-12-08: AR_VER 10 + re-lock
+fails only this test, naming pixoo-cycler; `refuses 10` passes.
+
 ## Where it runs
 - CI `relay` job (`go test ./...` from the checkout). `CI` is set there, so a missing header is a **failure**.
 - `make release` / `make sim` run `make contract` first (`go test -run Contract` in `relay/`; it warns and
   continues if Go isn't installed).
 - The relay image build (`relay/` context) has no `src/`, so the test **skips** there; CI covers it.
+- `TestContractConsumers` runs with the others (`-run Contract`), so `make contract` and CI both gate on it.
 - `make contract-lock` = `CONTRACT_LOCK=update go test -run ContractLock` (writes the lock).
 
 Related: [frame-format.md](frame-format.md), [../net/discovery.md](../net/discovery.md), [../relay/relay.md](../relay/relay.md).
