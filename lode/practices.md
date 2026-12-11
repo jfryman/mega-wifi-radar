@@ -64,6 +64,11 @@ The container build enforces this; see [build/container-build.md](build/containe
 Related: [platform/sgdk-megawifi.md](platform/sgdk-megawifi.md), [platform/hardware.md](platform/hardware.md).
 - Secret scan: `.github/workflows/gitleaks.yml` (port of infra/ci-templates `templates/gitleaks.yml`) fails a PR or push to main on new secrets, values redacted. False positives get a described `[[allowlists]]` entry in `.gitleaks.toml` (never a line number); a real secret gets removed and rotated.
 
+## Internal read-only copy
+The maintainer keeps a read-only copy of this repo on his internal GitLab. It pulls the default branch
+and tags from here on a schedule, so his lode reader (lode-runner) can read this lode without leaving his
+network. GitHub is the source of truth. Never push to the copy: a diverged copy is reset to GitHub.
+
 ## Canon
 - `canon/` holds James's design docs, requirements and decisions; code + lode derive from it.
   Agents read and cite it, never edit it. enforced-by: Action `.github/workflows/canon-guard.yml` (copy of infra/ci-templates canon-guard) +
