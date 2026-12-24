@@ -1,7 +1,7 @@
-# Secret scan (gitleaks), GitHub port of infra/ci-templates templates/gitleaks.yml (gitlab.int.fryman.io):
+# Secret scan (gitleaks) for pull requests and pushes:
 # same pinned image, range-only scans, --redact (values never printed), fails on new findings only.
 # Exceptions: a described [[allowlists]] entry in .gitleaks.toml (never a line number). A real secret:
-# remove it and rotate it; once pushed it is leaked. Runbook: infra/ci-templates lode/gitleaks.md.
+# remove it and rotate it; once pushed it is leaked.
 name: gitleaks
 on:
   pull_request:
@@ -10,7 +10,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: gitleaks-${{ github.ref }}
+  # A push scans only its own commits: the next push must not cancel it. Only a pull request's older run goes.
+  group: gitleaks-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 jobs:
   gitleaks:
