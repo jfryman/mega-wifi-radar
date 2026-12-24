@@ -102,6 +102,7 @@ func TestSpans(t *testing.T) {
 // Without the setting nothing is set up; with a collector that is gone the page answers as ever.
 func TestCollectorGoneOrOff(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "") // docker build sets it for its own steps
 	if newTracing("mwradar-web") != nil {
 		t.Fatal("traces are on without the setting")
 	}
