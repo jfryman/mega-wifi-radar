@@ -6,7 +6,7 @@ Runs on a desktop and on the office kiosk (Raspberry Pi 4, Chromium, 1080p TV). 
 `.github/workflows/build.yml` (`edge` from main, semver + `latest` on v* tags, `pr-N` built but not pushed).
 
 ## Server (web/main.go)
-- Small Go server (stdlib only, its own module in `go.work`): serves the client (embedded, `WEB_STATIC=dir` serves a
+- Small Go server (stdlib plus OpenTelemetry for the traces, its own module in `go.work`): serves the client (embedded, `WEB_STATIC=dir` serves a
   working tree instead), `/config.json` (version, home), `/healthz`, and reverse-proxies the cart's read-only relay
   routes (`/v1/frame detail terrain track strip notice wx map log`) to `RELAY_URL`. Nothing else of the relay is
   reachable (no `/v1/stats`, no MQTT side). No auth: LAN-only, like other `*.app.frykin.com` apps.
@@ -14,6 +14,10 @@ Runs on a desktop and on the office kiosk (Raspberry Pi 4, Chromium, 1080p TV). 
   match it to 4 decimals, or 403, because every home the relay sees becomes a logbook home for 30 days
   (lode/relay/logbook.md). `WEB_ANY_HOME=true` lifts that: dev relays only.
 - The release (`git describe`, `-X main.version`) is the cache validator: a kiosk that reloads picks up a new image.
+- Traces (`web/tracing.go`, off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; the standard `OTEL_*` settings apply): one span per
+  request whose caller's `traceparent` asks for it, one for the request passed on to the relay. They hold method, route pattern
+  (`GET /v1/frame`), status and the relay's host; never the path as asked, the query (it carries the home's position), a header or an
+  error's text (`tracing_test.go`). A collector that is gone changes nothing but one log line in ten minutes. The binary grows from 7 to 15 MB.
 - Distroless static image, multi-arch (amd64, arm64), cross-compiled on the build host.
 
 ## Contract

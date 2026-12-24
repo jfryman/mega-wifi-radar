@@ -15,7 +15,7 @@ func serve(t *testing.T, relay http.Handler) *httptest.Server {
 	up := httptest.NewServer(relay)
 	t.Cleanup(up.Close)
 	u, _ := url.Parse(up.URL)
-	srv := httptest.NewServer(newHandler(u, config{Version: "1.2.3", ICAO: "KBNA", Lat: 36.1245, Lon: -86.6782, FixedHome: true}, embedded()))
+	srv := httptest.NewServer(newHandler(u, config{Version: "1.2.3", ICAO: "KBNA", Lat: 36.1245, Lon: -86.6782, FixedHome: true}, embedded(), nil))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -89,7 +89,7 @@ func TestRelayRoutesOnly(t *testing.T) {
 
 func TestRelayDown(t *testing.T) {
 	u, _ := url.Parse("http://127.0.0.1:1")
-	srv := httptest.NewServer(newHandler(u, config{Version: "dev"}, embedded()))
+	srv := httptest.NewServer(newHandler(u, config{Version: "dev"}, embedded(), nil))
 	defer srv.Close()
 	if res, _ := get(t, srv.URL+"/v1/frame?v=9"); res.StatusCode != http.StatusBadGateway {
 		t.Fatalf("relay down: %d", res.StatusCode)
@@ -157,7 +157,7 @@ func TestFixedHome(t *testing.T) {
 	up := httptest.NewServer(relay)
 	defer up.Close()
 	u, _ := url.Parse(up.URL)
-	open := httptest.NewServer(newHandler(u, config{ICAO: "KBNA", Lat: 36.1245, Lon: -86.6782}, embedded()))
+	open := httptest.NewServer(newHandler(u, config{ICAO: "KBNA", Lat: 36.1245, Lon: -86.6782}, embedded(), nil))
 	defer open.Close()
 	if res, _ := get(t, open.URL+"/v1/frame?lat=35.0424&lon=-89.9767&v=9"); res.StatusCode != 200 {
 		t.Errorf("-any-home: %d", res.StatusCode)

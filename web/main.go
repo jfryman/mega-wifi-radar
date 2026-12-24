@@ -1,6 +1,6 @@
 // mwradar-web: MegaWiFi Radar in a browser. It serves the static client (embedded) and passes the client's
 // /v1/ requests on to the relay, so the browser talks to one origin and the relay's contract stays exactly the
-// cartridge's: no CORS, no second protocol. Go stdlib only. Lode: lode/web/web-client.md.
+// cartridge's: no CORS, no second protocol. Go stdlib, plus OpenTelemetry for the traces (tracing.go). Lode: lode/web/web-client.md.
 package main
 
 import (
@@ -84,7 +84,7 @@ func embedded() fs.FS {
 }
 
 // newHandler builds the whole server: static files, /config.json, /healthz and the relay pass-through.
-func newHandler(relay *url.URL, cfg config, static fs.FS) http.Handler {
+func newHandler(relay *url.URL, cfg config, static fs.FS, tr *tracing) http.Handler {
 	mux := http.NewServeMux()
 
 	proxy := &httputil.ReverseProxy{
@@ -97,11 +97,11 @@ func newHandler(relay *url.URL, cfg config, static fs.FS) http.Handler {
 			log.Printf("relay %s: %v", r.URL.Path, err)
 			http.Error(w, "relay unreachable", http.StatusBadGateway)
 		},
-		Transport: &http.Transport{
+		Transport: tr.calls(&http.Transport{
 			MaxIdleConnsPerHost:   8,
 			IdleConnTimeout:       60 * time.Second,
 			ResponseHeaderTimeout: 20 * time.Second,
-		},
+		}),
 	}
 	for _, p := range relayPaths {
 		if cfg.FixedHome && homePaths[p] {
@@ -136,7 +136,7 @@ func newHandler(relay *url.URL, cfg config, static fs.FS) http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	}))
-	return mux
+	return tr.requests(mux)
 }
 
 func main() {
@@ -160,6 +160,6 @@ func main() {
 		static = os.DirFS(*dir)
 		cfg.Version = "dev"
 	}
-	srv := &http.Server{Addr: *listen, Handler: newHandler(relay, cfg, static), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *listen, Handler: newHandler(relay, cfg, static, newTracing("mwradar-web")), ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
