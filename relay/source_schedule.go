@@ -186,6 +186,5 @@ func (s *source) logSnapshot(ctx context.Context, q query) (*upstreamResp, error
 	if err := s.waitInterval(ctx); err != nil {
 		return nil, err
 	}
-	s.lastCall = time.Now()
 	return s.fetch(ctx, q)
 }

@@ -9,10 +9,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"strconv"
 	"strings"
@@ -60,9 +62,19 @@ type cached struct {
 }
 
 func newSource(baseURL string, minInterval time.Duration) *source {
+	// Keep warm connections, but opt out of HTTP/2's internal retries.
+	// For HTTP/1, do supplies a non-replayable empty GET body.
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP1(true)
 	return &source{
-		baseURL:     baseURL,
-		client:      &http.Client{Timeout: 10 * time.Second},
+		baseURL: baseURL,
+		client: &http.Client{
+			Transport: tr,
+			Timeout:   10 * time.Second,
+			// A redirect would put another request on the wire in the same slot.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		minInterval: minInterval,
 		cache:       map[query]cached{},
 	}
@@ -83,7 +95,6 @@ func (s *source) frame(ctx context.Context, q query) (frame, error) {
 	if err := s.waitInterval(ctx); err != nil {
 		return frame{}, err
 	}
-	s.lastCall = time.Now()
 	up, err := s.fetch(ctx, q)
 	if err != nil {
 		if c, ok := s.cache[q]; ok {
@@ -115,7 +126,6 @@ func (s *source) get(ctx context.Context, url string) (*upstreamResp, error) {
 	if err := s.waitInterval(ctx); err != nil {
 		return nil, err
 	}
-	s.lastCall = time.Now()
 	return s.do(ctx, url)
 }
 
@@ -124,7 +134,7 @@ func (s *source) waitInterval(ctx context.Context) error {
 	defer endWait(span)
 	interval := s.minInterval
 	if interval >= time.Second {
-		// Leave a millisecond for handoff between admission and the HTTP client.
+		// Leave margin for the wire-write timestamp and timer handoff.
 		interval += time.Millisecond
 	}
 	if wait := interval - time.Since(s.lastCall); wait > 0 {
@@ -137,8 +147,34 @@ func (s *source) waitInterval(ctx context.Context) error {
 	return nil
 }
 
-func (s *source) do(ctx context.Context, url string) (*upstreamResp, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// do runs under upstream admission. Keep the transport callback's state
+// per call: net/http may invoke it after Do returns on cancellation.
+func (s *source) do(ctx context.Context, url string) (_ *upstreamResp, err error) {
+	var writeMu sync.Mutex
+	var written time.Time
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				writeMu.Lock()
+				written = time.Now()
+				writeMu.Unlock()
+			}
+		},
+	})
+	defer func() {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		// Failed calls and transports without a write trace use completion.
+		s.lastCall = time.Now()
+		if err == nil && !written.IsZero() {
+			s.lastCall = written
+		}
+	}()
+
+	// Wrapping the empty reader leaves GetBody nil and outgoingLength
+	// unknown, so HTTP/1 cannot replay this GET even on a reused connection.
+	// The HTTP/1 writer probes the empty reader and sends a bodyless GET.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, io.NopCloser(strings.NewReader("")))
 	if err != nil {
 		return nil, err
 	}
