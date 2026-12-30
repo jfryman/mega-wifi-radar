@@ -62,18 +62,22 @@ func newSource(baseURL string, minInterval time.Duration) *source {
 }
 
 func (s *source) frame(ctx context.Context, q query) (frame, error) {
+	waitSpan := sourceWait(ctx, "source.wait")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c, ok := s.cache[q]; ok && time.Since(c.at) < s.minInterval {
+		endWait(waitSpan)
 		return c.frame, nil
 	}
 	if wait := s.minInterval - time.Since(s.lastCall); wait > 0 {
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
+			endWait(waitSpan)
 			return frame{}, ctx.Err()
 		}
 	}
+	endWait(waitSpan)
 	s.lastCall = time.Now()
 	up, err := s.fetch(ctx, q)
 	if err != nil {
@@ -97,15 +101,18 @@ func (s *source) fetch(ctx context.Context, q query) (*upstreamResp, error) {
 
 // get is a rate-limited upstream request outside the frame cache (one aircraft for /v1/detail).
 func (s *source) get(ctx context.Context, url string) (*upstreamResp, error) {
+	waitSpan := sourceWait(ctx, "source.wait")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if wait := s.minInterval - time.Since(s.lastCall); wait > 0 {
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
+			endWait(waitSpan)
 			return nil, ctx.Err()
 		}
 	}
+	endWait(waitSpan)
 	s.lastCall = time.Now()
 	return s.do(ctx, url)
 }
@@ -116,7 +123,7 @@ func (s *source) do(ctx context.Context, url string) (*upstreamResp, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	resp, err := s.client.Do(req)
+	resp, err := sourceHTTP(s.client, req)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +391,7 @@ func main() {
 		log.Printf("weather: off (no -wx)")
 	}
 	log.Printf("relay %s (contract v%d) listening on %s (upstream %s)", version, frameVer, *listen, *upstream)
-	log.Fatal(http.ListenAndServe(*listen, mux))
+	log.Fatal(http.ListenAndServe(*listen, newTracing().requests(mux)))
 }
 
 // mqttRouter sends each message to its topic's handler: radar/notice first (its filter may be the narrower one).

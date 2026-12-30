@@ -104,7 +104,7 @@ func (d *dem) tile(ctx context.Context, k tileKey) (*demTile, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	resp, err := d.client.Do(req)
+	resp, err := sourceHTTP(d.client, req)
 	if err != nil {
 		return nil, err
 	}

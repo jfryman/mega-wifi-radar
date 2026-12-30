@@ -112,7 +112,9 @@ func (s *source) aircraft(ctx context.Context, hex string, maxAge time.Duration)
 // aircraftAt is aircraft plus the upstream time of the snapshot it came from (ms since epoch, 0 unknown): its
 // seen_pos counts from then, and a cached snapshot can be up to maxAge old.
 func (s *source) aircraftAt(ctx context.Context, hex string, maxAge time.Duration) (*upstreamAC, float64, error) {
+	waitSpan := sourceWait(ctx, "source.snapshot_lock")
 	s.mu.Lock()
+	endWait(waitSpan)
 	if s.last != nil && time.Since(s.lastAt) < maxAge {
 		for i := range s.last.AC {
 			if strings.EqualFold(strings.TrimPrefix(s.last.AC[i].Hex, "~"), hex) {

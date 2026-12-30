@@ -250,3 +250,18 @@ The weather comes from NOAA's NEXRAD radars, composited by the [Iowa Environment
 (Iowa State University; free, no key). The relay checks for a new scan at most once a minute while a cart is
 polling and fetches one small picture per home point and range per scan (every 5 minutes); the cart credits
 it as `adsb.fi IEM` in the panel. It covers the contiguous US; elsewhere the scope stays clear.
+
+### Optional request tracing
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector base URL (or
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to its full traces ingest URL). The
+service defaults to `mwradar-relay`; override it with `OTEL_SERVICE_NAME`.
+With neither endpoint set, tracing is off. The relay continues incoming
+W3C `traceparent` traces, including the web proxy's, and honors the parent
+sampling decision by default. Requests without a traceparent aren't traced.
+
+`source.wait` measures the aircraft-source lock and any interval wait;
+client spans measure the upstream HTTP exchange through response headers.
+Spans omit coordinates, query strings, full URLs, caller addresses and
+headers. Export is batched and best-effort; a missing collector doesn't
+hold up or fail a radar reply.
