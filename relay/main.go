@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -61,12 +62,37 @@ type cached struct {
 	frame frame
 }
 
+// sourceWriteConn records the return of the kernel-facing Write, below
+// net/http's buffering and TLS. Its state is local to the connection;
+// transport goroutines never update the scheduler's clock.
+type sourceWriteConn struct {
+	net.Conn
+	mu      sync.Mutex
+	written time.Time
+}
+
+func (c *sourceWriteConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n, err := c.Conn.Write(p)
+	c.written = time.Now()
+	return n, err
+}
+
 func newSource(baseURL string, minInterval time.Duration) *source {
 	// Keep warm connections, but opt out of HTTP/2's internal retries.
 	// For HTTP/1, do supplies a non-replayable empty GET body.
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Protocols = new(http.Protocols)
 	tr.Protocols.SetHTTP1(true)
+	dial := tr.DialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &sourceWriteConn{Conn: c}, nil
+	}
 	return &source{
 		baseURL: baseURL,
 		client: &http.Client{
@@ -147,27 +173,31 @@ func (s *source) waitInterval(ctx context.Context) error {
 	return nil
 }
 
-// do runs under upstream admission. Keep the transport callback's state
-// per call: net/http may invoke it after Do returns on cancellation.
+// do runs under upstream admission; only it updates lastCall.
 func (s *source) do(ctx context.Context, url string) (_ *upstreamResp, err error) {
-	var writeMu sync.Mutex
-	var written time.Time
+	var conn atomic.Pointer[sourceWriteConn]
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err == nil {
-				writeMu.Lock()
-				written = time.Now()
-				writeMu.Unlock()
+		GotConn: func(info httptrace.GotConnInfo) {
+			c := info.Conn
+			if secure, ok := c.(*tls.Conn); ok {
+				c = secure.NetConn()
 			}
+			wire, _ := c.(*sourceWriteConn)
+			conn.Store(wire)
 		},
 	})
 	defer func() {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		// Failed calls and transports without a write trace use completion.
+		// Failed calls and transports without a socket stamp count from
+		// completion, without waiting on a canceled transport.
 		s.lastCall = time.Now()
-		if err == nil && !written.IsZero() {
-			s.lastCall = written
+		if wire := conn.Load(); err == nil && wire != nil {
+			// A fast response can race the end of Write. Take the stamp
+			// only once any such write has returned.
+			wire.mu.Lock()
+			if !wire.written.IsZero() {
+				s.lastCall = wire.written
+			}
+			wire.mu.Unlock()
 		}
 	}()
 

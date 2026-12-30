@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
 	"slices"
-	"sync"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,8 +19,8 @@ func TestWireSpacingFrameThenLogbook(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(wireOK))
 	defer up.Close()
 	src := newSource(up.URL, time.Second)
-	slowFirstDial(src)
 	var writes wireWrites
+	writes.watch(src, 200*time.Millisecond, false)
 	ctx := writes.context(context.Background())
 	if _, err := src.frame(ctx, query{rangeNM: 25}); err != nil {
 		t.Fatal(err)
@@ -36,7 +38,8 @@ func TestWireSpacingSaturated(t *testing.T) {
 	}))
 	defer up.Close()
 	src := newSource(up.URL, time.Second)
-	var writes wireWrites
+	writes := wireWrites{first: make(chan struct{})}
+	writes.watch(src, 0, false)
 	var reused atomic.Int32
 	ctx := httptrace.WithClientTrace(writes.context(context.Background()), &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
@@ -50,21 +53,13 @@ func TestWireSpacingSaturated(t *testing.T) {
 
 	// Put one frame in flight, then queue a frame, detail and three
 	// non-overlapping logbook homes against the same source.
-	firstWrite := make(chan struct{})
-	first := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err == nil {
-				close(firstWrite)
-			}
-		},
-	})
 	errs := make(chan error, 6)
 	go func() {
-		_, err := src.frame(first, query{lat: 0, rangeNM: 25})
+		_, err := src.frame(ctx, query{lat: 0, rangeNM: 25})
 		errs <- err
 	}()
 	select {
-	case <-firstWrite:
+	case <-writes.first:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -121,6 +116,7 @@ func TestWireSpacingAfterFailure(t *testing.T) {
 			defer up.Close()
 			src := newSource(up.URL, time.Second)
 			var writes wireWrites
+			writes.watch(src, 0, false)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			wireCtx := writes.context(ctx)
@@ -217,6 +213,7 @@ func TestWireNoRedirectOrReplay(t *testing.T) {
 	tr := src.client.Transport.(*http.Transport)
 	tr.TLSClientConfig = up.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 	var writes wireWrites
+	writes.watch(src, 0, false)
 	var reused atomic.Bool
 	ctx := writes.context(context.Background())
 	if _, err := src.get(ctx, up.URL+"/warm"); err != nil {
@@ -244,27 +241,54 @@ func TestWireNoRedirectOrReplay(t *testing.T) {
 	writes.gaps(t, 3)
 }
 
-func TestWireLateTraceCannotUpdateClock(t *testing.T) {
+func TestWireLateWriteCannotUpdateClock(t *testing.T) {
 	src := newSource("http://stub.invalid", 0)
-	var callbacks sync.WaitGroup
-	defer callbacks.Wait()
+	raw, peer := net.Pipe()
+	defer raw.Close()
+	defer peer.Close()
+	wire := &sourceWriteConn{Conn: raw}
+
 	release := make(chan struct{})
+	defer close(release)
+	stamped := make(chan error, 1)
 	src.client.Transport = scheduleTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/first" {
 			trace := httptrace.ContextClientTrace(r.Context())
-			callbacks.Go(func() {
+			go func() {
 				<-release
-				trace.WroteRequest(httptrace.WroteRequestInfo{})
-			})
+				trace.GotConn(httptrace.GotConnInfo{Conn: wire})
+				_, err := wire.Write([]byte{0})
+				stamped <- err
+			}()
+			return nil, fmt.Errorf("transport failure")
 		}
-		return nil, fmt.Errorf("transport failure")
+		// Successful transports that don't use DialContext still advance
+		// the clock at completion.
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"ac":[]}`)),
+		}, nil
 	})
-	_, _ = src.get(context.Background(), src.baseURL+"/first")
-	close(release)
-	_, _ = src.get(context.Background(), src.baseURL+"/second")
+	if _, err := src.get(context.Background(), src.baseURL+"/first"); err == nil {
+		t.Fatal("expected a failed call")
+	}
+	before := time.Now()
+	if _, err := src.get(context.Background(), src.baseURL+"/second"); err != nil {
+		t.Fatal(err)
+	}
 	second := src.lastCall
-	callbacks.Wait()
+	if second.Before(before) {
+		t.Fatal("successful no-dial call did not advance the clock")
+	}
+	// Only now allow the older call's late trace and socket stamp to run.
+	release <- struct{}{}
+	if _, err := io.ReadFull(peer, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-stamped; err != nil {
+		t.Fatal(err)
+	}
 	if !second.Equal(src.lastCall) {
-		t.Fatal("late callback changed the shared clock")
+		t.Fatal("late write changed the shared clock")
 	}
 }
