@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net"
 	"net/http"
@@ -79,7 +80,7 @@ func (w *wireWrites) gaps(t *testing.T, n int) []time.Duration {
 
 func (w *wireWrites) watch(src *source, dialDelay time.Duration, holdFirstWrite bool) *atomic.Int32 {
 	dials := new(atomic.Int32)
-	tr := src.client.Transport.(*http.Transport).Clone()
+	tr := src.client.Transport.(*http.Transport)
 	dial := tr.DialContext
 	hold := new(atomic.Bool)
 	hold.Store(holdFirstWrite)
@@ -101,8 +102,14 @@ func (w *wireWrites) watch(src *source, dialDelay time.Duration, holdFirstWrite 
 		wire.Conn = &wireTestConn{Conn: wire.Conn, writes: w, hold: hold}
 		return wire, nil
 	}
-	src.client.Transport = tr
 	return dials
+}
+
+// trustWireServer preserves the TLS and ALPN configuration set by newSource.
+func trustWireServer(src *source, up *httptest.Server) {
+	roots := x509.NewCertPool()
+	roots.AddCert(up.Certificate())
+	src.client.Transport.(*http.Transport).TLSClientConfig.RootCAs = roots
 }
 
 func wireOK(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +147,7 @@ func TestWireSpacingHeldWrite(t *testing.T) {
 			defer up.Close()
 			src := newSource(up.URL, time.Second)
 			if mode == "TLS" {
-				src.client.Transport.(*http.Transport).TLSClientConfig = up.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+				trustWireServer(src, up)
 			}
 			var writes wireWrites
 			dials := writes.watch(src, 0, true)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -184,6 +186,97 @@ func TestWireSpacingAfterFailure(t *testing.T) {
 	}
 }
 
+func TestWireSourceHTTP1ALPN(t *testing.T) {
+	var hits atomic.Int32
+	up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.TLS.NegotiatedProtocol != "http/1.1" || r.ProtoMajor != 1 {
+			t.Errorf("%s: negotiated ALPN %q, request protocol %s", r.URL.Path, r.TLS.NegotiatedProtocol, r.Proto)
+		}
+		switch r.URL.Path {
+		case "/api/v3/lat/0.0000/lon/0.0000/dist/25":
+			fmt.Fprint(w, `{"ac":[{"hex":"a00001","lat":0.1,"lon":0,"alt_baro":3000}]}`)
+		case "/api/v2/hex/a00002":
+			fmt.Fprint(w, `{"ac":[{"hex":"a00002","alt_baro":3000}]}`)
+		case "/api/v2/hex/a00003":
+			fmt.Fprint(w, `{"ac":[{"hex":"a00003","lat":0,"lon":0,"alt_baro":3000}]}`)
+		case "/api/v3/lat/1.0000/lon/1.0000/dist/25":
+			fmt.Fprint(w, `{"ac":[{"hex":"a00004","lat":1,"lon":1,"alt_baro":3000}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	up.EnableHTTP2 = true
+	// EnableHTTP2 alone advertises only h2 in httptest.
+	up.TLS = &tls.Config{
+		NextProtos: []string{"h2", "http/1.1"},
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			if !slices.Equal(hello.SupportedProtos, []string{"http/1.1"}) {
+				t.Errorf("ClientHello offered ALPN %q, want only http/1.1", hello.SupportedProtos)
+			}
+			return nil, nil
+		},
+	}
+	up.StartTLS()
+	defer up.Close()
+
+	defaults := http.DefaultTransport.(*http.Transport)
+	// Let net/http initialize its defaults before snapshotting them.
+	defaults.Clone()
+	protocols := func(tr *http.Transport) string {
+		if tr.TLSClientConfig == nil {
+			return fmt.Sprintf("%v (no TLS config)", tr.Protocols)
+		}
+		return fmt.Sprintf("%v ALPN=%q roots=%p", tr.Protocols, tr.TLSClientConfig.NextProtos, tr.TLSClientConfig.RootCAs)
+	}
+	before := protocols(defaults)
+	src := newSource(up.URL, time.Second)
+	defer src.client.CloseIdleConnections()
+	trustWireServer(src, up)
+	if before != protocols(defaults) {
+		t.Fatal("building a source changed the default transport")
+	}
+
+	ctx := context.Background()
+	f, err := src.frame(ctx, query{rangeNM: 25, max: maxRecs})
+	if err != nil {
+		t.Fatalf("frame: %v", err)
+	}
+	if len(f.recs) != 1 {
+		t.Fatalf("frame: got %d records, want 1", len(f.recs))
+	}
+
+	version := "&v=" + strconv.Itoa(frameVer)
+	check := func(name, url string, handler http.HandlerFunc, size int, found byte) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url+version, nil))
+		body := rec.Body.Bytes()
+		if rec.Code != http.StatusOK || len(body) != size || body[3]&found == 0 {
+			t.Fatalf("%s: expected a found-aircraft record, got status %d, body %q", name, rec.Code, body)
+		}
+	}
+	check("detail", detailPath+"?icao=a00002", detailHandler(src), detailSize, dFound)
+	g := geom{cellM: 60, levelCm: 375, baseM: 150, hiM: 300}
+	check("track", trackPath+"?icao=a00003&p="+g.key(),
+		trackHandler(src, flatDEM(150), newTurns(), nil), trackSize, kFound)
+
+	lb, err := openLogbook("file:wire-alpn?mode=memory&cache=shared", src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lb.db.Close()
+	// A different area from the frame: the poll must go to the wire.
+	lb.poll(ctx, lb.seen(1, 1))
+	summary, err := lb.summary(1, 1)
+	if err != nil || summary.aircraft != 1 {
+		t.Fatalf("logbook: got %d sightings, want 1 (err %v)", summary.aircraft, err)
+	}
+	if got := hits.Load(); got != 4 {
+		t.Errorf("upstream got %d requests, want 4", got)
+	}
+}
+
 func TestWireNoRedirectOrReplay(t *testing.T) {
 	var replayHits atomic.Int32
 	var badRequest atomic.Bool
@@ -210,8 +303,7 @@ func TestWireNoRedirectOrReplay(t *testing.T) {
 	up.StartTLS()
 	defer up.Close()
 	src := newSource(up.URL, time.Second)
-	tr := src.client.Transport.(*http.Transport)
-	tr.TLSClientConfig = up.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	trustWireServer(src, up)
 	var writes wireWrites
 	writes.watch(src, 0, false)
 	var reused atomic.Bool
