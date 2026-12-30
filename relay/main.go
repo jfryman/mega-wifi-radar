@@ -4,15 +4,18 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"strconv"
 	"strings"
@@ -48,6 +51,10 @@ type source struct {
 	cache     map[query]cached
 	last      *upstreamResp // newest snapshot, for /v1/detail
 	lastAt    time.Time
+
+	turns  sourceTurns
+	areaMu sync.Mutex
+	areas  map[sourceArea]areaSnapshot
 }
 
 type cached struct {
@@ -55,10 +62,45 @@ type cached struct {
 	frame frame
 }
 
+// sourceWriteConn records the return of the kernel-facing Write, below
+// net/http's buffering and TLS. Its state is local to the connection;
+// transport goroutines never update the scheduler's clock.
+type sourceWriteConn struct {
+	net.Conn
+	mu      sync.Mutex
+	written time.Time
+}
+
+func (c *sourceWriteConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n, err := c.Conn.Write(p)
+	c.written = time.Now()
+	return n, err
+}
+
 func newSource(baseURL string, minInterval time.Duration) *source {
+	// Keep warm connections, but opt out of HTTP/2's internal retries.
+	// For HTTP/1, do supplies a non-replayable empty GET body.
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP1(true)
+	dial := tr.DialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &sourceWriteConn{Conn: c}, nil
+	}
 	return &source{
-		baseURL:     baseURL,
-		client:      &http.Client{Timeout: 10 * time.Second},
+		baseURL: baseURL,
+		client: &http.Client{
+			Transport: tr,
+			Timeout:   10 * time.Second,
+			// A redirect would put another request on the wire in the same slot.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		minInterval: minInterval,
 		cache:       map[query]cached{},
 	}
@@ -67,8 +109,10 @@ func newSource(baseURL string, minInterval time.Duration) *source {
 func (s *source) frame(ctx context.Context, q query) (frame, error) {
 	ctx = withSourceCaller(ctx, callerFrame)
 	sourceRange(ctx, q.rangeNM)
-	s.lock(ctx, callerFrame, "source.lock_wait")
-	defer s.unlock()
+	if err := s.lockUpstream(ctx); err != nil {
+		return frame{}, err
+	}
+	defer s.unlockUpstream()
 	if c, ok := s.cache[q]; ok && time.Since(c.at) < s.minInterval {
 		sourceCache(ctx, "hit")
 		return c.frame, nil
@@ -77,7 +121,6 @@ func (s *source) frame(ctx context.Context, q query) (frame, error) {
 	if err := s.waitInterval(ctx); err != nil {
 		return frame{}, err
 	}
-	s.lastCall = time.Now()
 	up, err := s.fetch(ctx, q)
 	if err != nil {
 		if c, ok := s.cache[q]; ok {
@@ -89,6 +132,7 @@ func (s *source) frame(ctx context.Context, q query) (frame, error) {
 		return frame{}, err
 	}
 	s.last, s.lastAt = up, time.Now()
+	s.rememberArea(q, up, s.lastAt)
 	s.seq++
 	f := buildFrame(up, q.lat, q.lon, q.rangeNM, q.max, s.seq)
 	s.cache[q] = cached{at: time.Now(), frame: f}
@@ -101,19 +145,25 @@ func (s *source) fetch(ctx context.Context, q query) (*upstreamResp, error) {
 
 // get is a rate-limited upstream request outside the frame cache (one aircraft for /v1/detail).
 func (s *source) get(ctx context.Context, url string) (*upstreamResp, error) {
-	s.lock(ctx, sourceCallerFrom(ctx), "source.lock_wait")
-	defer s.unlock()
+	if err := s.lockUpstream(ctx); err != nil {
+		return nil, err
+	}
+	defer s.unlockUpstream()
 	if err := s.waitInterval(ctx); err != nil {
 		return nil, err
 	}
-	s.lastCall = time.Now()
 	return s.do(ctx, url)
 }
 
 func (s *source) waitInterval(ctx context.Context) error {
 	span := sourceWait(ctx, "source.interval_wait")
 	defer endWait(span)
-	if wait := s.minInterval - time.Since(s.lastCall); wait > 0 {
+	interval := s.minInterval
+	if interval >= time.Second {
+		// Leave margin for the wire-write timestamp and timer handoff.
+		interval += time.Millisecond
+	}
+	if wait := interval - time.Since(s.lastCall); wait > 0 {
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
@@ -123,8 +173,38 @@ func (s *source) waitInterval(ctx context.Context) error {
 	return nil
 }
 
-func (s *source) do(ctx context.Context, url string) (*upstreamResp, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// do runs under upstream admission; only it updates lastCall.
+func (s *source) do(ctx context.Context, url string) (_ *upstreamResp, err error) {
+	var conn atomic.Pointer[sourceWriteConn]
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			c := info.Conn
+			if secure, ok := c.(*tls.Conn); ok {
+				c = secure.NetConn()
+			}
+			wire, _ := c.(*sourceWriteConn)
+			conn.Store(wire)
+		},
+	})
+	defer func() {
+		// Failed calls and transports without a socket stamp count from
+		// completion, without waiting on a canceled transport.
+		s.lastCall = time.Now()
+		if wire := conn.Load(); err == nil && wire != nil {
+			// A fast response can race the end of Write. Take the stamp
+			// only once any such write has returned.
+			wire.mu.Lock()
+			if !wire.written.IsZero() {
+				s.lastCall = wire.written
+			}
+			wire.mu.Unlock()
+		}
+	}()
+
+	// Wrapping the empty reader leaves GetBody nil and outgoingLength
+	// unknown, so HTTP/1 cannot replay this GET even on a reused connection.
+	// The HTTP/1 writer probes the empty reader and sends a bodyless GET.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, io.NopCloser(strings.NewReader("")))
 	if err != nil {
 		return nil, err
 	}

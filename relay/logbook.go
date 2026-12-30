@@ -218,7 +218,7 @@ func (lb *logbook) poll(ctx context.Context, h *logHome) {
 	}
 	ctx = withSourceCaller(ctx, callerLogbook)
 	sourceRange(ctx, logRangeNM)
-	up, err := lb.src.get(ctx, fmt.Sprintf("%s/api/v3/lat/%.4f/lon/%.4f/dist/%d", lb.src.baseURL, h.lat, h.lon, logRangeNM))
+	up, err := lb.src.logSnapshot(ctx, query{lat: h.lat, lon: h.lon, rangeNM: logRangeNM})
 	if err != nil {
 		trace.SpanFromContext(ctx).SetStatus(codes.Error, "")
 		log.Printf("logbook %s: %v", h.key, err)
