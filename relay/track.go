@@ -224,7 +224,7 @@ func trackHandler(src *source, el elevator, tr *turns, ns *notices) http.Handler
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		a, snapNow, err := src.aircraftAt(r.Context(), hex, trackMaxAge)
+		a, snapNow, err := src.aircraftAt(withSourceCaller(r.Context(), callerTrack), hex, trackMaxAge)
 		if err != nil {
 			log.Printf("%s %s: %v", r.RemoteAddr, r.URL.RequestURI(), err)
 			http.Error(w, "upstream unavailable", http.StatusBadGateway)

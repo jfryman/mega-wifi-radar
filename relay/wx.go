@@ -201,7 +201,7 @@ func (s *wxSource) get(ctx context.Context, url string) (*http.Response, error) 
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	resp, err := s.client.Do(req)
+	resp, err := sourceHTTP(s.client, req)
 	if err != nil {
 		return nil, err
 	}
@@ -257,11 +257,11 @@ func (s *wxSource) refresh(ctx context.Context, wait bool) {
 	if wait {
 		run(ctx)
 	} else {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		go func(parent context.Context) {
+			ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 			defer cancel()
 			run(ctx)
-		}()
+		}(weatherTraceContext(ctx))
 	}
 }
 

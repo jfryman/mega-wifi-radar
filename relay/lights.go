@@ -88,7 +88,7 @@ func (l *lightMap) tile(ctx context.Context, k tileKey) (*lightTile, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	resp, err := l.client.Do(req)
+	resp, err := sourceHTTP(l.client, req)
 	if err != nil {
 		return nil, err
 	}

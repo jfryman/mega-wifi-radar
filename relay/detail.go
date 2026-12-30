@@ -112,26 +112,32 @@ func (s *source) aircraft(ctx context.Context, hex string, maxAge time.Duration)
 // aircraftAt is aircraft plus the upstream time of the snapshot it came from (ms since epoch, 0 unknown): its
 // seen_pos counts from then, and a cached snapshot can be up to maxAge old.
 func (s *source) aircraftAt(ctx context.Context, hex string, maxAge time.Duration) (*upstreamAC, float64, error) {
-	s.mu.Lock()
+	if sourceCallerFrom(ctx) == callerNone {
+		ctx = withSourceCaller(ctx, callerDetail)
+	}
+	caller := sourceCallerFrom(ctx)
+	s.lock(ctx, caller, "source.snapshot_lock")
 	if s.last != nil && time.Since(s.lastAt) < maxAge {
 		for i := range s.last.AC {
 			if strings.EqualFold(strings.TrimPrefix(s.last.AC[i].Hex, "~"), hex) {
+				sourceCache(ctx, "hit")
 				a, now := s.last.AC[i], s.last.Now
-				s.mu.Unlock()
+				s.unlock()
 				return &a, now, nil
 			}
 		}
 	}
-	s.mu.Unlock()
+	s.unlock()
+	sourceCache(ctx, "miss")
 	up, err := s.get(ctx, fmt.Sprintf("%s/api/v2/hex/%s", s.baseURL, hex))
 	if err != nil {
 		return nil, 0, err
 	}
-	s.mu.Lock()
+	s.lock(ctx, caller, "source.snapshot_lock")
 	if s.last == nil || len(s.last.AC) <= 1 { // no area snapshot to keep (cockpit mode): this one is newest
 		s.last, s.lastAt = up, time.Now()
 	}
-	s.mu.Unlock()
+	s.unlock()
 	for i := range up.AC {
 		if strings.EqualFold(strings.TrimPrefix(up.AC[i].Hex, "~"), hex) {
 			return &up.AC[i], up.Now, nil

@@ -12,6 +12,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"log"
 	"math"
 	"net/http"
@@ -198,12 +200,7 @@ func (lb *logbook) run(ctx context.Context) {
 		}
 		lb.mu.Unlock()
 		for _, h := range hs {
-			up, err := lb.src.get(ctx, fmt.Sprintf("%s/api/v3/lat/%.4f/lon/%.4f/dist/%d", lb.src.baseURL, h.lat, h.lon, logRangeNM))
-			if err != nil {
-				log.Printf("logbook %s: %v", h.key, err)
-				continue
-			}
-			lb.record(h, up)
+			lb.poll(ctx, h)
 		}
 		select {
 		case <-ctx.Done():
@@ -211,6 +208,23 @@ func (lb *logbook) run(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+func (lb *logbook) poll(ctx context.Context, h *logHome) {
+	if tr := lb.src.telemetry; tr != nil {
+		var span trace.Span
+		ctx, span = tr.tracer.Start(ctx, "logbook.poll", trace.WithNewRoot())
+		defer span.End()
+	}
+	ctx = withSourceCaller(ctx, callerLogbook)
+	sourceRange(ctx, logRangeNM)
+	up, err := lb.src.get(ctx, fmt.Sprintf("%s/api/v3/lat/%.4f/lon/%.4f/dist/%d", lb.src.baseURL, h.lat, h.lon, logRangeNM))
+	if err != nil {
+		trace.SpanFromContext(ctx).SetStatus(codes.Error, "")
+		log.Printf("logbook %s: %v", h.key, err)
+		return
+	}
+	lb.record(h, up)
 }
 
 func dayOf(t time.Time, loc *time.Location) string { return t.In(loc).Format("2006-01-02") }
