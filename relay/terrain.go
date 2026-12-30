@@ -473,7 +473,7 @@ func terrainHandler(src *source, el elevator) http.HandlerFunc {
 			http.Error(w, "icao must be 6 hex digits", http.StatusBadRequest)
 			return
 		}
-		a, err := src.aircraft(r.Context(), hex, trackMaxAge)
+		a, err := src.aircraft(withSourceCaller(r.Context(), callerTrack), hex, trackMaxAge)
 		if err != nil {
 			log.Printf("%s %s: %v", r.RemoteAddr, r.URL.RequestURI(), err)
 			http.Error(w, "upstream unavailable", http.StatusBadGateway)

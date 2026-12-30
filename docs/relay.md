@@ -258,10 +258,16 @@ Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector base URL (or
 service defaults to `mwradar-relay`; override it with `OTEL_SERVICE_NAME`.
 With neither endpoint set, tracing is off. The relay continues incoming
 W3C `traceparent` traces, including the web proxy's, and honors the parent
-sampling decision by default. Requests without a traceparent aren't traced.
+sampling decision by default. For a bounded measurement, set
+`OTEL_TRACES_SAMPLER=always_on` to also trace direct or unsampled
+`/v1/*` requests and each logbook poll as a separate root.
+`/healthz` is never traced.
 
-`source.wait` measures the aircraft-source lock and any interval wait;
-client spans measure the upstream HTTP exchange through response headers.
+`source.lock_wait` measures time acquiring the aircraft-source lock and
+records its holder at the start of the wait. `source.interval_wait` separately
+measures time waiting for the rate limit. Aircraft client spans expose HTTP
+status and measure the exchange through response headers. Request/poll spans
+identify the caller kind and report cache hit, miss, or stale when applicable.
 Spans omit coordinates, query strings, full URLs, caller addresses and
 headers. Export is batched and best-effort; a missing collector doesn't
 hold up or fail a radar reply.

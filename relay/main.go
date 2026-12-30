@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,12 +40,14 @@ type source struct {
 	client      *http.Client
 	minInterval time.Duration
 
-	mu       sync.Mutex
-	lastCall time.Time
-	seq      uint16
-	cache    map[query]cached
-	last     *upstreamResp // newest snapshot, for /v1/detail
-	lastAt   time.Time
+	telemetry *tracing // immutable after startup
+	holder    atomic.Uint32
+	mu        sync.Mutex
+	lastCall  time.Time
+	seq       uint16
+	cache     map[query]cached
+	last      *upstreamResp // newest snapshot, for /v1/detail
+	lastAt    time.Time
 }
 
 type cached struct {
@@ -62,26 +65,23 @@ func newSource(baseURL string, minInterval time.Duration) *source {
 }
 
 func (s *source) frame(ctx context.Context, q query) (frame, error) {
-	waitSpan := sourceWait(ctx, "source.wait")
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	ctx = withSourceCaller(ctx, callerFrame)
+	sourceRange(ctx, q.rangeNM)
+	s.lock(ctx, callerFrame, "source.lock_wait")
+	defer s.unlock()
 	if c, ok := s.cache[q]; ok && time.Since(c.at) < s.minInterval {
-		endWait(waitSpan)
+		sourceCache(ctx, "hit")
 		return c.frame, nil
 	}
-	if wait := s.minInterval - time.Since(s.lastCall); wait > 0 {
-		select {
-		case <-time.After(wait):
-		case <-ctx.Done():
-			endWait(waitSpan)
-			return frame{}, ctx.Err()
-		}
+	sourceCache(ctx, "miss")
+	if err := s.waitInterval(ctx); err != nil {
+		return frame{}, err
 	}
-	endWait(waitSpan)
 	s.lastCall = time.Now()
 	up, err := s.fetch(ctx, q)
 	if err != nil {
 		if c, ok := s.cache[q]; ok {
+			sourceCache(ctx, "stale")
 			f := c.frame
 			f.hflags |= hUpstreamErr
 			return f, nil
@@ -101,20 +101,26 @@ func (s *source) fetch(ctx context.Context, q query) (*upstreamResp, error) {
 
 // get is a rate-limited upstream request outside the frame cache (one aircraft for /v1/detail).
 func (s *source) get(ctx context.Context, url string) (*upstreamResp, error) {
-	waitSpan := sourceWait(ctx, "source.wait")
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock(ctx, sourceCallerFrom(ctx), "source.lock_wait")
+	defer s.unlock()
+	if err := s.waitInterval(ctx); err != nil {
+		return nil, err
+	}
+	s.lastCall = time.Now()
+	return s.do(ctx, url)
+}
+
+func (s *source) waitInterval(ctx context.Context) error {
+	span := sourceWait(ctx, "source.interval_wait")
+	defer endWait(span)
 	if wait := s.minInterval - time.Since(s.lastCall); wait > 0 {
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
-			endWait(waitSpan)
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
 	}
-	endWait(waitSpan)
-	s.lastCall = time.Now()
-	return s.do(ctx, url)
+	return nil
 }
 
 func (s *source) do(ctx context.Context, url string) (*upstreamResp, error) {
@@ -348,6 +354,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	src.telemetry = newTracing()
 	go lb.run(context.Background())
 	mux.Handle("GET "+framePath, frameHandler(src, ns, wx, lb))
 	mux.Handle("GET "+logPath, logHandler(lb))
@@ -391,7 +398,7 @@ func main() {
 		log.Printf("weather: off (no -wx)")
 	}
 	log.Printf("relay %s (contract v%d) listening on %s (upstream %s)", version, frameVer, *listen, *upstream)
-	log.Fatal(http.ListenAndServe(*listen, newTracing().requests(mux)))
+	log.Fatal(http.ListenAndServe(*listen, src.telemetry.requests(mux)))
 }
 
 // mqttRouter sends each message to its topic's handler: radar/notice first (its filter may be the narrower one).
