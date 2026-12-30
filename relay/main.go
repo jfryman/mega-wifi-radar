@@ -85,6 +85,12 @@ func newSource(baseURL string, minInterval time.Duration) *source {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Protocols = new(http.Protocols)
 	tr.Protocols.SetHTTP1(true)
+	// Clone can carry DefaultTransport's HTTP/2 ALPN offer even when
+	// Protocols is HTTP/1-only. Match the TLS offer to the wire protocol.
+	if tr.TLSClientConfig == nil {
+		tr.TLSClientConfig = &tls.Config{}
+	}
+	tr.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	dial := tr.DialContext
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := dial(ctx, network, addr)
