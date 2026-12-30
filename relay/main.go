@@ -48,6 +48,10 @@ type source struct {
 	cache     map[query]cached
 	last      *upstreamResp // newest snapshot, for /v1/detail
 	lastAt    time.Time
+
+	turns  sourceTurns
+	areaMu sync.Mutex
+	areas  map[sourceArea]areaSnapshot
 }
 
 type cached struct {
@@ -67,8 +71,10 @@ func newSource(baseURL string, minInterval time.Duration) *source {
 func (s *source) frame(ctx context.Context, q query) (frame, error) {
 	ctx = withSourceCaller(ctx, callerFrame)
 	sourceRange(ctx, q.rangeNM)
-	s.lock(ctx, callerFrame, "source.lock_wait")
-	defer s.unlock()
+	if err := s.lockUpstream(ctx); err != nil {
+		return frame{}, err
+	}
+	defer s.unlockUpstream()
 	if c, ok := s.cache[q]; ok && time.Since(c.at) < s.minInterval {
 		sourceCache(ctx, "hit")
 		return c.frame, nil
@@ -89,6 +95,7 @@ func (s *source) frame(ctx context.Context, q query) (frame, error) {
 		return frame{}, err
 	}
 	s.last, s.lastAt = up, time.Now()
+	s.rememberArea(q, up, s.lastAt)
 	s.seq++
 	f := buildFrame(up, q.lat, q.lon, q.rangeNM, q.max, s.seq)
 	s.cache[q] = cached{at: time.Now(), frame: f}
@@ -101,8 +108,10 @@ func (s *source) fetch(ctx context.Context, q query) (*upstreamResp, error) {
 
 // get is a rate-limited upstream request outside the frame cache (one aircraft for /v1/detail).
 func (s *source) get(ctx context.Context, url string) (*upstreamResp, error) {
-	s.lock(ctx, sourceCallerFrom(ctx), "source.lock_wait")
-	defer s.unlock()
+	if err := s.lockUpstream(ctx); err != nil {
+		return nil, err
+	}
+	defer s.unlockUpstream()
 	if err := s.waitInterval(ctx); err != nil {
 		return nil, err
 	}
@@ -113,7 +122,12 @@ func (s *source) get(ctx context.Context, url string) (*upstreamResp, error) {
 func (s *source) waitInterval(ctx context.Context) error {
 	span := sourceWait(ctx, "source.interval_wait")
 	defer endWait(span)
-	if wait := s.minInterval - time.Since(s.lastCall); wait > 0 {
+	interval := s.minInterval
+	if interval >= time.Second {
+		// Leave a millisecond for handoff between admission and the HTTP client.
+		interval += time.Millisecond
+	}
+	if wait := interval - time.Since(s.lastCall); wait > 0 {
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
